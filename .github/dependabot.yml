@@ -1,23 +1,64 @@
 version: 2
+# Every entry sets `commit-message`, so a pull request's title follows
+# Conventional Commits (`build(deps): …`, `build(deps-dev): …`,
+# `ci(deps): …`) instead of a prefix Dependabot infers from history.
+# Every entry sets `labels`, which replaces the default ecosystem label
+# with `dependencies` alone. Updates run on Mondays and wait seven days
+# after a release (`cooldown`, which security updates skip).
 updates:
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      actions-minor-and-patch:
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
+  # The policy tools, which every npm release build installs and runs, and
+  # the fixture package the CI workflow tests against. The production and
+  # dev groups take minor and patch updates, so a major version arrives in
+  # a pull request of its own. Security updates stay ungrouped, so each fix
+  # lands on its own even when another cannot resolve.
+  - package-ecosystem: "npm"
     directories:
-      - /tools
-      - /fixtures/npm-package
+      - "/tools"
+      - "/fixtures/npm-package"
     schedule:
-      interval: weekly
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    labels:
+      - "dependencies"
     cooldown:
       default-days: 7
     groups:
-      npm-minor-and-patch:
-        update-types: [minor, patch]
+      production:
+        dependency-type: "production"
+        update-types: ["minor", "patch"]
+      dev:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]
+
+  # The actions the workflows pin by commit SHA. A group covers one update
+  # type, so version updates, majors included, arrive in one pull request
+  # and security updates in another. Dependabot reads neither the
+  # actionlint image digest (a docker:// reference) nor zizmor's `version`
+  # input in node-ci.yml. The README's Maintenance section says how to move
+  # them.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    labels:
+      - "dependencies"
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      github-actions-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
