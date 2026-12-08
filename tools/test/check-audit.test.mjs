@@ -79,7 +79,10 @@ function reportJson(advisories) {
 function withSummary(vulnerabilities) {
   const summary = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 };
   for (const vulnerability of Object.values(vulnerabilities)) {
-    if (vulnerability.severity in summary) summary[vulnerability.severity] += 1;
+    // A severity npm would never print still counts under the name it
+    // coerces to, so the summary stays consistent and only the severity is wrong.
+    const severity = String(vulnerability.severity);
+    if (severity !== "total" && Object.hasOwn(summary, severity)) summary[severity] += 1;
     summary.total += 1;
   }
   return { auditReportVersion: 2, vulnerabilities, metadata: { vulnerabilities: summary } };
@@ -526,6 +529,80 @@ describe("audit tool errors", () => {
       audits: { ".": printed(reportJson([via(LODASH, "high")]), 2) },
     });
     assert.equal(result.exitCode, 2);
+  });
+});
+
+describe("package severity against the advisories it reaches", () => {
+  const excepted = `${LODASH} 2026-04-01 . reason\n`;
+  const cases = [
+    ["critical", "moderate"],
+    ["high", "moderate"],
+    ["moderate", "low"],
+    ["low", "info"],
+  ];
+  for (const [packageSeverity, advisorySeverity] of cases) {
+    it(`exits 2 for a ${packageSeverity} package whose only advisory is ${advisorySeverity}, even when excepted`, () => {
+      const report = withSummary({ lodash: pkg("lodash", packageSeverity, [via(LODASH, advisorySeverity)]) });
+      const result = check({ exceptions: excepted, audits: { ".": printed(report) } });
+      assert.equal(result.exitCode, 2, result.output);
+      assert.doesNotMatch(result.output, /Excepted advisory/u);
+    });
+  }
+
+  it("exits 2 for a critical package that reaches only an excepted moderate advisory through a dependency", () => {
+    const report = withSummary({
+      lodash: pkg("lodash", "moderate", [via(LODASH, "moderate")]),
+      app: pkg("app", "critical", ["lodash"]),
+    });
+    const result = check({ exceptions: excepted, audits: { ".": printed(report) } });
+    assert.equal(result.exitCode, 2, result.output);
+  });
+
+  it("accepts a package whose strongest reachable advisory matches its severity", () => {
+    const report = withSummary({
+      lodash: pkg("lodash", "moderate", [via(LODASH, "moderate")]),
+      minimist: pkg("minimist", "critical", [via(OTHER, "critical", "minimist")]),
+      app: pkg("app", "critical", ["lodash", "minimist"]),
+    });
+    const result = check({
+      exceptions: `${excepted}${OTHER} 2026-04-01 . reason\n`,
+      audits: { ".": printed(report) },
+    });
+    assert.equal(result.exitCode, 0, result.output);
+  });
+});
+
+describe("severity values", () => {
+  // Values that coerce to a severity name or resolve through the object
+  // prototype; npm never prints them.
+  const invalid = [["low"], "toString", "constructor", "__proto__"];
+
+  for (const severity of invalid) {
+    const label = JSON.stringify(severity);
+
+    it(`exits 2 for package severity ${label} in an otherwise clean report`, () => {
+      const report = withSummary({ lodash: pkg("lodash", severity, [via(LODASH, "low")]) });
+      const result = check({ audits: { ".": printed(report) } });
+      assert.equal(result.exitCode, 2, result.output);
+    });
+
+    it(`exits 2 for advisory severity ${label} in an otherwise clean report`, () => {
+      const report = withSummary({ lodash: pkg("lodash", "low", [via(LODASH, severity)]) });
+      const result = check({ audits: { ".": printed(report) } });
+      assert.equal(result.exitCode, 2, result.output);
+    });
+  }
+
+  it('exits 2 for a package severity of ["high"] whose advisory is excepted', () => {
+    const report = withSummary({ lodash: pkg("lodash", ["high"], [via(LODASH, "high")]) });
+    const result = check({ exceptions: `${LODASH} 2026-04-01 . reason\n`, audits: { ".": printed(report) } });
+    assert.equal(result.exitCode, 2, result.output);
+  });
+
+  it('exits 2 for an advisory severity of ["high"] that is excepted', () => {
+    const report = withSummary({ lodash: pkg("lodash", "high", [via(LODASH, ["high"])]) });
+    const result = check({ exceptions: `${LODASH} 2026-04-01 . reason\n`, audits: { ".": printed(report) } });
+    assert.equal(result.exitCode, 2, result.output);
   });
 });
 

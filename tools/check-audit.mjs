@@ -45,6 +45,10 @@ const GHSA = "GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}";
 const GHSA_ID = new RegExp(`^${GHSA}$`, "iu");
 const GHSA_IN_URL = new RegExp(`/(${GHSA})/?$`, "iu");
 
+function isSeverity(value) {
+  return typeof value === "string" && Object.hasOwn(SEVERITY_RANK, value);
+}
+
 /** An `npm audit` run that produced no report the check can trust. */
 export class AuditToolError extends Error {}
 
@@ -189,7 +193,7 @@ export function parseAuditReport(result) {
   const advisories = new Map();
   for (const name of names) {
     const vulnerability = vulnerabilities[name];
-    if (!(vulnerability?.severity in SEVERITY_RANK) || !Array.isArray(vulnerability.via)) {
+    if (!isSeverity(vulnerability?.severity) || !Array.isArray(vulnerability.via)) {
       throw new AuditToolError(`unknown npm audit report format for package ${name}`);
     }
     counts[vulnerability.severity] += 1;
@@ -202,7 +206,7 @@ export function parseAuditReport(result) {
         }
         continue;
       }
-      if (via === null || typeof via !== "object" || !(via.severity in SEVERITY_RANK)) {
+      if (via === null || typeof via !== "object" || !isSeverity(via.severity)) {
         throw new AuditToolError(`unknown npm audit advisory format under package ${name}`);
       }
       const url = typeof via.url === "string" ? via.url : "";
@@ -239,12 +243,14 @@ export function parseAuditReport(result) {
     );
   }
 
-  // Every package must lead to an advisory as severe as the package, so
-  // no gated package is left without an advisory an exception could name.
+  // npm rates a package by the most severe advisory it reaches, so every
+  // package must lead to an advisory at least as severe as its rating.
+  // Otherwise the gate would judge the package by a weaker advisory than
+  // the one npm saw.
   for (const name of names) {
     const rank = strongestAdvisoryRank(vulnerabilities, name);
     if (rank < 0) throw new AuditToolError(`npm audit lists package ${name} as vulnerable but no advisory for it`);
-    if (SEVERITY_RANK[vulnerabilities[name].severity] >= GATED_RANK && rank < GATED_RANK) {
+    if (rank < SEVERITY_RANK[vulnerabilities[name].severity]) {
       throw new AuditToolError(
         `npm audit rates package ${name} ${vulnerabilities[name].severity} but lists no advisory that severe for it`,
       );

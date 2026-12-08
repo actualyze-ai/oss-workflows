@@ -56,30 +56,30 @@ it is passed by name (see [Contract tests](#contract-tests)).
 
 ### Inputs
 
-| Workflow                | Input                         | Default                                  | Description                                                                         |
-| ----------------------- | ----------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------- |
-| `node-ci.yml`           | `node-versions`               | `'["24"]'`                               | JSON array of Node.js versions; the check job runs once per version                 |
-|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                            |
-|                         | `check-script`                | `check`                                  | npm script that builds, typechecks, lints, and tests                                |
-| `codeql.yml`            | `languages`                   | `'["actions", "javascript-typescript"]'` | JSON array of CodeQL languages that analyze without a build                         |
-|                         | `queries`                     | `security-extended`                      | Query suite run in addition to the defaults                                         |
-| `dependency-review.yml` | `additional-licenses`         | empty                                    | Comma-separated SPDX identifiers permitted on top of `allowed-licenses.txt`         |
-|                         | `allow-dependencies-licenses` | empty                                    | Comma-separated package URLs, such as `pkg:npm/name`, exempt from the license check |
-| `vuln-scan.yml`         | `node-version`                | `24`                                     | Node.js version                                                                     |
-|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                            |
-|                         | `provenance-baseline`         | `.github/provenance-baseline.txt`        | Published versions without provenance, one `<version> <reason>` per line            |
-| `release-npm.yml`       | `node-version`                | `24`                                     | Node.js version for the build job                                                   |
-|                         | `additional-licenses`         | empty                                    | Comma-separated SPDX identifiers permitted on top of `allowed-licenses.txt`         |
-|                         | `publish-mode`                | `staged`                                 | `staged` or `direct`; see [How a release runs](#how-a-release-runs)                 |
-| `finalize-release.yml`  | `tag`                         | required                                 | Release tag, such as `v1.2.3`                                                       |
-|                         | `release-workflow`            | `release.yml`                            | File name of the caller's workflow that calls `release-npm.yml`                     |
-| `compat-node.yml`       | `host-packages`               | required                                 | Space-separated npm names of the host packages                                      |
-|                         | `node-version`                | `24`                                     | Node.js version                                                                     |
-|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                            |
-|                         | `test-script`                 | `check`                                  | npm script run against each host channel                                            |
-| `contract-tests.yml`    | `node-version`                | `24`                                     | Node.js version                                                                     |
-|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                            |
-|                         | `test-script`                 | `test:contract`                          | npm script that runs the contract tests                                             |
+| Workflow                | Input                         | Default                                  | Description                                                                                                     |
+| ----------------------- | ----------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `node-ci.yml`           | `node-versions`               | `'["24"]'`                               | JSON array of Node.js versions; the check job runs once per version, and the dependency audit runs on the first |
+|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                                                        |
+|                         | `check-script`                | `check`                                  | npm script that builds, typechecks, lints, and tests                                                            |
+| `codeql.yml`            | `languages`                   | `'["actions", "javascript-typescript"]'` | JSON array of CodeQL languages that analyze without a build                                                     |
+|                         | `queries`                     | `security-extended`                      | Query suite run in addition to the defaults                                                                     |
+| `dependency-review.yml` | `additional-licenses`         | empty                                    | Comma-separated SPDX identifiers permitted on top of `allowed-licenses.txt`                                     |
+|                         | `allow-dependencies-licenses` | empty                                    | Comma-separated package URLs, such as `pkg:npm/name`, exempt from the license check                             |
+| `vuln-scan.yml`         | `node-version`                | `24`                                     | Node.js version                                                                                                 |
+|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                                                        |
+|                         | `provenance-baseline`         | `.github/provenance-baseline.txt`        | Published versions without provenance, one `<version> <reason>` per line                                        |
+| `release-npm.yml`       | `node-version`                | `24`                                     | Node.js version for the build job                                                                               |
+|                         | `additional-licenses`         | empty                                    | Comma-separated SPDX identifiers permitted on top of `allowed-licenses.txt`                                     |
+|                         | `publish-mode`                | `staged`                                 | `staged` or `direct`; see [How a release runs](#how-a-release-runs)                                             |
+| `finalize-release.yml`  | `tag`                         | required                                 | Release tag, such as `v1.2.3`                                                                                   |
+|                         | `release-workflow`            | `release.yml`                            | File name of the caller's workflow that calls `release-npm.yml`                                                 |
+| `compat-node.yml`       | `host-packages`               | required                                 | Space-separated npm names of the host packages                                                                  |
+|                         | `node-version`                | `24`                                     | Node.js version                                                                                                 |
+|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                                                        |
+|                         | `test-script`                 | `check`                                  | npm script run against each host channel                                                                        |
+| `contract-tests.yml`    | `node-version`                | `24`                                     | Node.js version                                                                                                 |
+|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                                                        |
+|                         | `test-script`                 | `test:contract`                          | npm script that runs the contract tests                                                                         |
 
 A repository that needs a license outside `allowed-licenses.txt` passes it
 in `additional-licenses` to both `dependency-review.yml` and
