@@ -2,9 +2,10 @@ version: 2
 # Every entry sets `commit-message`, so a pull request's title follows
 # Conventional Commits (`build(deps): …`, `build(deps-dev): …`,
 # `ci(deps): …`) instead of a prefix Dependabot infers from history.
-# Every entry sets `labels`, which replaces the default ecosystem label
-# with `dependencies` alone. Updates run on Mondays and wait seven days
-# after a release (`cooldown`, which security updates skip).
+# Every entry sets `labels`, so pull requests carry `dependencies` without
+# the ecosystem label Dependabot adds by default. Updates run on Mondays
+# and wait seven days after a release (`cooldown`, which security updates
+# skip).
 updates:
   # The policy tools, which every npm release build installs and runs, and
   # the fixture package the CI workflow tests against. The production and
@@ -34,9 +35,10 @@ updates:
         dependency-type: "development"
         update-types: ["minor", "patch"]
 
-  # The actions the workflows pin by commit SHA. A group covers one update
-  # type, so version updates, majors included, arrive in one pull request
-  # and security updates in another. Dependabot reads neither the
+  # The actions the workflows pin by commit SHA. A group covers either
+  # version updates or security updates (`applies-to`), so version
+  # updates, majors included, arrive in one pull request and security
+  # updates in another. Dependabot reads neither the
   # actionlint image digest (a docker:// reference) nor zizmor's `version`
   # input in node-ci.yml. The README's Maintenance section says how to move
   # them.
