@@ -85,7 +85,7 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Audit the full dependency tree
-        run: npm audit --audit-level=moderate
+        run: node ../workflows/tools/check-audit.mjs --root . .
 
       - name: Verify registry signatures and attestations
         run: npm audit signatures

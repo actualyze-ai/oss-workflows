@@ -60,6 +60,50 @@ jobs:
       - name: Verify registry signatures and attestations
         run: npm audit signatures
 
+  # The audit reads the lockfile, so one Node.js version is enough. It
+  # reads exceptions from .github/audit-exceptions.txt in the calling
+  # repository.
+  dependency-audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: package
+          persist-credentials: false
+
+      - name: Check out the policy tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: workflows
+          persist-credentials: false
+          sparse-checkout: tools
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install dependencies without running scripts
+        working-directory: package/${{ inputs.working-directory }}
+        run: npm ci --ignore-scripts
+
+      - name: Audit the full dependency tree
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: node workflows/tools/check-audit.mjs --root package "$WORKING_DIRECTORY"
+
   workflow-lint:
     name: workflow lint
     runs-on: ubuntu-latest
