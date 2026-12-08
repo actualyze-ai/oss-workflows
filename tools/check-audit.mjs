@@ -21,11 +21,14 @@
 // when none of the directories audited in the same run reports its
 // advisory, so it is never stale when one directory is audited.
 //
+// The exception file must be a regular file, and neither it nor `.github`
+// may be a symbolic link.
+//
 // Exit codes: 0 when every advisory at moderate or higher is excepted,
 // 1 on findings, 2 when the audit could not run or its report could not
 // be read. A tool error never counts as a clean audit.
 import { spawnSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -34,6 +37,7 @@ export const MAX_EXCEPTION_DAYS = 90;
 export const EXIT_CLEAN = 0;
 export const EXIT_FINDINGS = 1;
 export const EXIT_TOOL_ERROR = 2;
+export const AUDIT_TIMEOUT_MS = 10 * 60_000;
 
 const SEVERITY_RANK = { info: 0, low: 1, moderate: 2, high: 3, critical: 4 };
 const GATED_RANK = SEVERITY_RANK.moderate;
@@ -173,17 +177,31 @@ export function parseAuditReport(result) {
     throw new AuditToolError(`unknown npm audit report format (auditReportVersion ${report.auditReportVersion})`);
   }
 
+  // npm audit exits 1 when it finds vulnerabilities and 0 when it finds
+  // none or the caller's audit-level hides them; anything else is a failure.
+  if (result.status !== 0 && result.status !== 1) {
+    throw new AuditToolError(`npm audit exited unexpectedly (${describeOutput(result)})`);
+  }
+
+  const vulnerabilities = report.vulnerabilities;
+  const names = Object.keys(vulnerabilities);
+  const counts = Object.fromEntries(Object.keys(SEVERITY_RANK).map((severity) => [severity, 0]));
   const advisories = new Map();
-  let vulnerablePackages = 0;
-  let gatedPackages = 0;
-  for (const [name, vulnerability] of Object.entries(report.vulnerabilities)) {
+  for (const name of names) {
+    const vulnerability = vulnerabilities[name];
     if (!(vulnerability?.severity in SEVERITY_RANK) || !Array.isArray(vulnerability.via)) {
       throw new AuditToolError(`unknown npm audit report format for package ${name}`);
     }
-    vulnerablePackages += 1;
-    if (SEVERITY_RANK[vulnerability.severity] >= GATED_RANK) gatedPackages += 1;
+    counts[vulnerability.severity] += 1;
     for (const via of vulnerability.via) {
-      if (typeof via === "string") continue;
+      if (typeof via === "string") {
+        if (!Object.hasOwn(vulnerabilities, via)) {
+          throw new AuditToolError(
+            `npm audit lists package ${name} as vulnerable through ${via}, which it does not report`,
+          );
+        }
+        continue;
+      }
       if (via === null || typeof via !== "object" || !(via.severity in SEVERITY_RANK)) {
         throw new AuditToolError(`unknown npm audit advisory format under package ${name}`);
       }
@@ -204,19 +222,52 @@ export function parseAuditReport(result) {
     }
   }
 
-  const gatedAdvisories = [...advisories.values()].filter((advisory) => SEVERITY_RANK[advisory.severity] >= GATED_RANK);
-  if (gatedPackages > 0 && gatedAdvisories.length === 0) {
+  // The summary counts vulnerable packages by severity and must agree with
+  // the package list.
+  const summary = report.metadata?.vulnerabilities;
+  if (summary === null || typeof summary !== "object") {
+    throw new AuditToolError("unknown npm audit report format (no metadata.vulnerabilities summary)");
+  }
+  const mismatch = [...Object.keys(counts), "total"].find(
+    (key) => summary[key] !== (key === "total" ? names.length : counts[key]),
+  );
+  if (mismatch) {
     throw new AuditToolError(
-      `npm audit lists ${gatedPackages} packages at moderate or higher but no advisory for them`,
+      `npm audit's summary lists ${summary[mismatch]} ${mismatch} vulnerabilities but its package list has ${
+        mismatch === "total" ? names.length : counts[mismatch]
+      }`,
     );
   }
-  if (vulnerablePackages > 0 && advisories.size === 0) {
-    throw new AuditToolError(`npm audit lists ${vulnerablePackages} vulnerable packages but no advisory for them`);
+
+  // Every package must lead to an advisory as severe as the package, so
+  // no gated package is left without an advisory an exception could name.
+  for (const name of names) {
+    const rank = strongestAdvisoryRank(vulnerabilities, name);
+    if (rank < 0) throw new AuditToolError(`npm audit lists package ${name} as vulnerable but no advisory for it`);
+    if (SEVERITY_RANK[vulnerabilities[name].severity] >= GATED_RANK && rank < GATED_RANK) {
+      throw new AuditToolError(
+        `npm audit rates package ${name} ${vulnerabilities[name].severity} but lists no advisory that severe for it`,
+      );
+    }
   }
-  if (result.status !== 0 && vulnerablePackages === 0) {
+
+  if (result.status !== 0 && names.length === 0) {
     throw new AuditToolError(`npm audit found no vulnerabilities but failed (${describeOutput(result)})`);
   }
   return advisories;
+}
+
+/** Returns the highest severity rank of the advisories `name` reaches through `via`, or -1 for none. */
+function strongestAdvisoryRank(vulnerabilities, name, seen = new Set()) {
+  if (seen.has(name)) return -1;
+  seen.add(name);
+  let rank = -1;
+  for (const via of vulnerabilities[name].via) {
+    const viaRank =
+      typeof via === "string" ? strongestAdvisoryRank(vulnerabilities, via, seen) : SEVERITY_RANK[via.severity];
+    rank = Math.max(rank, viaRank);
+  }
+  return rank;
 }
 
 /**
@@ -330,14 +381,45 @@ export function formatResult(result, { problems = [], failOnStale = false, repos
 
 /** Runs `npm audit` over the full tree in `cwd`, whatever the caller's npm configuration omits. */
 export function runNpmAudit(cwd) {
-  if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
-    return { status: null, stdout: "", stderr: "", error: new Error(`${cwd} is not a directory`) };
+  const failed = (message) => ({ status: null, stdout: "", stderr: "", error: new Error(message) });
+  try {
+    if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return failed(`${cwd} is not a directory`);
+  } catch (error) {
+    return failed(`cannot read ${cwd}: ${error.message}`);
   }
-  return spawnSync("npm", ["audit", "--json", "--include=dev", "--include=optional", "--include=peer"], {
+  const result = spawnSync("npm", ["audit", "--json", "--include=dev", "--include=optional", "--include=peer"], {
     cwd,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
+    timeout: AUDIT_TIMEOUT_MS,
   });
+  if (result.error?.code === "ETIMEDOUT") {
+    return failed(`npm audit did not finish within ${AUDIT_TIMEOUT_MS / 60_000} minutes`);
+  }
+  return result;
+}
+
+/**
+ * Reads the caller's exception file, or returns "" when there is none.
+ * Refuses a symbolic link at `.github` or at the file, because the review
+ * rule protects the path and a link would let another file's edits change
+ * the exceptions.
+ */
+export function readExceptions(root) {
+  const github = join(root, ".github");
+  const file = join(root, EXCEPTIONS_FILE);
+  try {
+    for (const path of [github, file]) {
+      const stats = lstatSync(path, { throwIfNoEntry: false });
+      if (!stats) return "";
+      if (stats.isSymbolicLink()) throw new AuditToolError(`${path} is a symbolic link`);
+    }
+    if (!lstatSync(file).isFile()) throw new AuditToolError(`${EXCEPTIONS_FILE} is not a regular file`);
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if (error instanceof AuditToolError) throw error;
+    throw new AuditToolError(`cannot read ${EXCEPTIONS_FILE}: ${error.message}`);
+  }
 }
 
 /**
@@ -354,16 +436,15 @@ export function checkAudit({
   repository,
   serverUrl,
 }) {
-  let exceptionsText = "";
+  let exceptionsText;
   try {
-    exceptionsText = readFileSync(join(root, EXCEPTIONS_FILE), "utf8");
+    exceptionsText = readExceptions(root);
   } catch (error) {
-    if (error.code !== "ENOENT") {
-      return {
-        exitCode: EXIT_TOOL_ERROR,
-        lines: [command("error", "Audit could not run", `cannot read ${EXCEPTIONS_FILE}: ${error.message}`)],
-      };
-    }
+    if (!(error instanceof AuditToolError)) throw error;
+    return {
+      exitCode: EXIT_TOOL_ERROR,
+      lines: [command("error", "Audit could not run", error.message), "Audit result: the audit could not run."],
+    };
   }
   const { entries, problems } = parseExceptions(exceptionsText, today);
 

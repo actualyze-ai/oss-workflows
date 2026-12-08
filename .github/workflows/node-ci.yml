@@ -60,9 +60,9 @@ jobs:
       - name: Verify registry signatures and attestations
         run: npm audit signatures
 
-  # The audit reads the lockfile, so one Node.js version is enough. It
-  # reads exceptions from .github/audit-exceptions.txt in the calling
-  # repository.
+  # The audit reads the lockfile, so it runs once, on the first Node.js
+  # version the caller tests. It reads exceptions from
+  # .github/audit-exceptions.txt in the calling repository.
   dependency-audit:
     name: dependency audit
     runs-on: ubuntu-latest
@@ -92,7 +92,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "24"
+          node-version: ${{ fromJSON(inputs.node-versions)[0] }}
           package-manager-cache: false
 
       - name: Install dependencies without running scripts

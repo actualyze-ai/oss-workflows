@@ -256,9 +256,9 @@ and the build job in `release-npm.yml` run
 repository's package. It runs `npm audit` over the full dependency tree,
 development and optional dependencies included, and fails on any advisory
 of moderate or higher severity that the calling repository has no
-exception for. It also fails when npm cannot produce a report, for example
-when the registry is unreachable or the lockfile is missing, so an outage
-never passes as a clean audit.
+exception for. It also fails when npm cannot produce a complete report,
+for example when the registry is unreachable, so an outage never passes as
+a clean audit.
 
 In a caller the check is named after the calling job, such as
 `ci / dependency audit`. The same audit runs locally from a package's
@@ -290,11 +290,17 @@ GHSA-3g3m-2fjr-6pw4 2027-02-15 . Reassessed as low because glob's AbortSignal op
 - A malformed or duplicated line fails every audit.
 - The audit prints each excepted advisory as a notice with a link to the
   repository's Dependabot alerts for it.
-- A line whose advisory the audit no longer reports is stale. CI and the
-  release build print a warning, so the pull request that fixes the
-  advisory still passes. The scheduled `vuln-scan.yml` run fails on a
-  stale line, which opens or updates the `vuln-scan` issue until the line
-  is removed.
+- A line whose advisory the audit of its directory no longer reports is
+  stale. CI and the release build print a warning, so the pull request
+  that fixes the advisory still passes. The scheduled `vuln-scan.yml` run
+  fails on a stale line, which opens or updates the `vuln-scan` issue
+  until the line is removed.
+- A `*` line is stale only when none of the directories audited by one
+  run of the tool reports its advisory. Each workflow run audits one
+  directory, so the workflows never report a `*` line as stale. Scope a
+  line to its directory to have the scheduled scan catch it.
+- The file and `.github` must not be symbolic links, because the review
+  rule below protects the path.
 
 The audit checks each line's format and expiry. Whether a finding may be
 excepted is the reviewer's decision, so a release approver reviews every
