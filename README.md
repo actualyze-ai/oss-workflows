@@ -476,9 +476,8 @@ versions of four packages with published advisories. The `overrides` in
 `tools/package.json` move each one to a major version that has fixed
 releases, with the floor at the first release that fixes every advisory
 the project has published. The table links the advisory that sets each
-floor. Remove an
-override once the ranges that every package asks for exclude the affected
-versions.
+floor. Remove an override once the ranges that every package asks for
+exclude the affected versions.
 
 | Override               | Asked for                              | Why this range                                                                                                                                                                                                                   |
 | ---------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
