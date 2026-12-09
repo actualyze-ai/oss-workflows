@@ -1,0 +1,27 @@
+name: CodeQL analysis
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 1"
+
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Analyzes this repository's own workflows and the JavaScript in tools/
+  # and the fixture package with the reusable codeql.yml.
+  codeql:
+    name: codeql
+    uses: $/.github/workflows/codeql.yml
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+      security-events: write

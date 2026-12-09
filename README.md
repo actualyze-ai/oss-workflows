@@ -399,6 +399,11 @@ zizmor .
 (cd fixtures/npm-package && npm ci && npm run check && npm audit signatures)
 ```
 
+[`codeql-analysis.yml`](.github/workflows/codeql-analysis.yml) calls
+`codeql.yml` on this repository's own code, so CodeQL analyzes the
+workflows and the JavaScript in `tools/` and the fixture package on every
+pull request, on `main` and weekly.
+
 [`.github/actionlint.yaml`](.github/actionlint.yaml) silences two actionlint
 errors for GitHub features newer than actionlint 1.7.12: the
 `job.workflow_repository` and `job.workflow_sha` contexts, and the
