@@ -62,9 +62,11 @@ jobs:
 
   # Reports advisories in the caller's lockfile as warnings and in the job
   # summary, and never fails: findings block releases in release-npm.yml
-  # and open an issue from vuln-scan.yml, not pull requests. npm audit
-  # reads the lockfile, so nothing is installed and one Node.js version,
-  # the first the caller tests, is enough.
+  # and open an issue from vuln-scan.yml, not pull requests. Every step
+  # after the runner hardening continues on error, and the last step turns
+  # any failure into a warning. npm audit reads the lockfile, so nothing is
+  # installed and one Node.js version, the first the caller tests, is
+  # enough. The job uploads no artifacts and writes no cache.
   dependency-audit:
     name: dependency audit
     runs-on: ubuntu-latest
@@ -77,12 +79,16 @@ jobs:
           egress-policy: audit
 
       - name: Check out
+        id: checkout
+        continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: package
           persist-credentials: false
 
       - name: Check out the policy tools
+        id: tools
+        continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
@@ -92,15 +98,28 @@ jobs:
           sparse-checkout: tools
 
       - name: Set up Node.js
+        id: node
+        continue-on-error: true
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ fromJSON(inputs.node-versions)[0] }}
           package-manager-cache: false
 
       - name: Audit the full dependency tree
+        id: audit
+        continue-on-error: true
         env:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
-        run: node workflows/tools/check-audit.mjs --warn-only --root package "$WORKING_DIRECTORY"
+        run: node workflows/tools/check-audit.mjs --warn-only --root package -- "$WORKING_DIRECTORY"
+
+      - name: Report an audit that could not run
+        if: >-
+          steps.checkout.outcome == 'failure' || steps.tools.outcome == 'failure' ||
+          steps.node.outcome == 'failure' || steps.audit.outcome == 'failure'
+        run: |
+          message="The dependency audit could not run; see the failed step above. Pull requests are not blocked on it."
+          echo "::warning title=Dependency audit could not run::$message"
+          printf '### Dependency audit\n\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
 
   workflow-lint:
     name: workflow lint

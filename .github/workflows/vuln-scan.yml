@@ -60,7 +60,7 @@ jobs:
       - name: Audit the full dependency tree
         env:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
-        run: node "$GITHUB_WORKSPACE/workflows/tools/check-audit.mjs" --root "$GITHUB_WORKSPACE/package" "$WORKING_DIRECTORY"
+        run: node "$GITHUB_WORKSPACE/workflows/tools/check-audit.mjs" --root "$GITHUB_WORKSPACE/package" -- "$WORKING_DIRECTORY"
 
       - name: Verify registry signatures and attestations
         if: ${{ !cancelled() }}

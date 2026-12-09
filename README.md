@@ -45,9 +45,9 @@ so each calling job must grant these:
 
 A `vuln-scan.yml` caller that grants only `contents: read` fails to start,
 because the job that reports a failed scheduled scan needs `actions: read`
-and `issues: write`. The scan runs on a schedule, so the failure shows on
-the first scheduled run after the pin moves, not on the pull request that
-moves it.
+and `issues: write`. The scan does not run on pull requests, so the
+failure shows on its first run after the pin moves, scheduled or
+dispatched, not on the pull request that moves it.
 
 Do not pass `secrets: inherit`. Only `contract-tests.yml` takes a secret,
 `ACTUALYZE_API_KEY`, and the caller passes it by name. The one exception
@@ -264,8 +264,9 @@ unreachable. Each workflow decides what a finding stops.
 | `vuln-scan.yml`, daily                | Fails the scan. A scheduled run then opens or updates the `vuln-scan` issue                                   |
 
 The `dependency audit` check always passes, so a ruleset gains nothing by
-requiring it. Pull requests that add a vulnerable dependency are still
-stopped by `dependency-review.yml`, which checks only the dependencies a
+requiring it. A pull request that adds a dependency with a moderate or
+worse advisory is still stopped by `dependency-review.yml`, which checks
+only the dependencies a
 pull request changes. The audit covers the whole tree, so an advisory
 published against a dependency that has not changed appears on every pull
 request until it is fixed or excepted.
@@ -273,7 +274,7 @@ request until it is fixed or excepted.
 The same audit runs locally from a package's repository root.
 
 ```bash
-node <oss-workflows checkout>/tools/check-audit.mjs [--root <repository-root>] [--warn-only] [<directory>]
+node <oss-workflows checkout>/tools/check-audit.mjs [--root <repository-root>] [--warn-only] [--] [<directory>]
 ```
 
 ### Audit exceptions
@@ -369,7 +370,7 @@ Run the same checks locally:
 ```bash
 actionlint
 zizmor .
-(cd tools && npm ci --ignore-scripts && node check-audit.mjs --root .. tools; npm test)
+(cd tools && npm ci --ignore-scripts && node check-audit.mjs --warn-only --root .. tools && npm test)
 (cd fixtures/npm-package && npm ci && npm run check && npm audit signatures)
 ```
 

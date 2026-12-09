@@ -1,4 +1,4 @@
-// Usage: node check-audit.mjs [--root <repository-root>] [--warn-only] [<directory>]
+// Usage: node check-audit.mjs [--root <repository-root>] [--warn-only] [--] [<directory>]
 //
 // Runs `npm audit` over the full dependency tree of <directory>, given
 // relative to the repository root (default "."), and fails on any
@@ -23,7 +23,7 @@
 // When GITHUB_STEP_SUMMARY is set, the result is also appended to the job
 // summary.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -295,12 +295,16 @@ export function alertSearchUrl(id, { serverUrl = "https://github.com", repositor
   return `${serverUrl}/${repository}/security/dependabot?q=${encodeURIComponent(id)}`;
 }
 
-/** Makes untrusted text safe for one cell of a Markdown table. */
+/**
+ * Makes untrusted text render as literal text in a Markdown table cell or
+ * list item: line breaks become spaces and every ASCII punctuation mark is
+ * backslash-escaped, so the text cannot end the cell or form a link, an
+ * image or HTML.
+ */
 function cell(text) {
   return String(text)
     .replace(/[\r\n]+/gu, " ")
-    .replaceAll("\\", "\\\\")
-    .replaceAll("|", "\\|");
+    .replace(/[!-/:-@[-`{-~]/gu, "\\$&");
 }
 
 /** Links `text` to `url` only when the URL cannot break out of a table cell. */
@@ -318,7 +322,7 @@ export function formatResult(
 ) {
   const level = warnOnly ? "warning" : "error";
   const lines = [];
-  const summary = [`### Dependency audit of \`${cell(directory)}\``, ""];
+  const summary = [`### Dependency audit of ${cell(directory)}`, ""];
 
   if (toolError) {
     lines.push(command(level, "Audit could not run", `${directory}: ${toolError}`));
@@ -401,18 +405,28 @@ export function runNpmAudit(cwd) {
  */
 export function readExceptions(root) {
   const github = join(root, ".github");
-  const file = join(root, EXCEPTIONS_FILE);
+  let descriptor;
   try {
-    for (const path of [github, file]) {
-      const stats = lstatSync(path, { throwIfNoEntry: false });
-      if (!stats) return "";
-      if (stats.isSymbolicLink()) throw new AuditToolError(`${path} is a symbolic link`);
+    const stats = lstatSync(github, { throwIfNoEntry: false });
+    if (!stats) return "";
+    if (stats.isSymbolicLink()) throw new AuditToolError(`${github} is a symbolic link`);
+    // O_NOFOLLOW refuses a symbolic link at the file itself, and the type
+    // check reads the opened file, so nothing can swap the file between the
+    // check and the read.
+    try {
+      descriptor = openSync(join(root, EXCEPTIONS_FILE), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    } catch (error) {
+      if (error.code === "ENOENT") return "";
+      if (error.code === "ELOOP") throw new AuditToolError(`${EXCEPTIONS_FILE} is a symbolic link`);
+      throw error;
     }
-    if (!lstatSync(file).isFile()) throw new AuditToolError(`${EXCEPTIONS_FILE} is not a regular file`);
-    return readFileSync(file, "utf8");
+    if (!fstatSync(descriptor).isFile()) throw new AuditToolError(`${EXCEPTIONS_FILE} is not a regular file`);
+    return readFileSync(descriptor, "utf8");
   } catch (error) {
     if (error instanceof AuditToolError) throw error;
     throw new AuditToolError(`cannot read ${EXCEPTIONS_FILE}: ${error.message}`);
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
   }
 }
 
@@ -453,14 +467,16 @@ export function checkAudit({
 
 function parseArguments(argv) {
   const options = { root: ".", warnOnly: false, directory: undefined };
+  let optionsEnded = false;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
-    if (argument === "--warn-only") options.warnOnly = true;
-    else if (argument === "--root") {
+    if (!optionsEnded && argument === "--") optionsEnded = true;
+    else if (!optionsEnded && argument === "--warn-only") options.warnOnly = true;
+    else if (!optionsEnded && argument === "--root") {
       options.root = argv[index + 1];
       index += 1;
       if (!options.root) throw new Error("--root needs a directory");
-    } else if (argument.startsWith("--")) throw new Error(`unknown option ${argument}`);
+    } else if (!optionsEnded && argument.startsWith("--")) throw new Error(`unknown option ${argument}`);
     else if (options.directory !== undefined) throw new Error("give one directory to audit");
     else {
       options.directory = normalizeDirectory(argument);
@@ -477,7 +493,7 @@ function main() {
     options = parseArguments(process.argv.slice(2));
   } catch (error) {
     console.error(`check-audit: ${error.message}`);
-    console.error("usage: node check-audit.mjs [--root <repository-root>] [--warn-only] [<directory>]");
+    console.error("usage: node check-audit.mjs [--root <repository-root>] [--warn-only] [--] [<directory>]");
     process.exit(EXIT_TOOL_ERROR);
   }
   const { exitCode, lines, summary } = checkAudit({

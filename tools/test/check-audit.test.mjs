@@ -142,6 +142,21 @@ function tableCells(row) {
   return cells.slice(1, -1).map((text) => text.trim());
 }
 
+// Returns Markdown text as GitHub shows it outside code spans: a backslash
+// before an ASCII punctuation mark is dropped and the mark shown as is.
+function rendered(markdown) {
+  return markdown.replace(/\\([!-/:-@[-`{-~])/gu, "$1");
+}
+
+// Whether `markdown` holds any of `chars` without a backslash escape.
+function hasUnescaped(markdown, chars) {
+  for (let index = 0; index < markdown.length; index += 1) {
+    if (markdown[index] === "\\") index += 1;
+    else if (chars.includes(markdown[index])) return true;
+  }
+  return false;
+}
+
 function tableRows(summary) {
   return summary.split("\n").filter((line) => line.startsWith("|"));
 }
@@ -611,6 +626,18 @@ describe("reading the exception file", () => {
     assertRefused(run(root));
   });
 
+  it("refuses a relative symbolic link to a file that would except the finding", () => {
+    const root = makeRoot();
+    writeFileSync(join(root, "exceptions.txt"), EXCEPT_LODASH);
+    // The same content as a regular file excepts the finding.
+    const copy = makeRoot(EXCEPT_LODASH);
+    assert.equal(run(copy).exitCode, 0);
+    symlinkSync("../exceptions.txt", join(root, ".github/audit-exceptions.txt"));
+    const result = run(root);
+    assertRefused(result);
+    assert.match(result.output, /symbolic link/u);
+  });
+
   it("exits 2 when the exception file is a dangling symbolic link", () => {
     const root = makeRoot();
     symlinkSync(join(root, "nowhere.txt"), join(root, ".github/audit-exceptions.txt"));
@@ -740,6 +767,25 @@ describe("job summary", () => {
     return summary.trimEnd().split("\n").at(-1);
   }
 
+  // The finding row of a summary with one finding, split into cells.
+  function findingCells(summary) {
+    const rows = tableRows(summary);
+    assert.equal(rows.length, 3, summary);
+    for (const row of rows) assert.equal(tableCells(row).length, 4, row);
+    return tableCells(rows[2]);
+  }
+
+  function listItems(summary) {
+    return summary.split("\n").filter((line) => line.startsWith("- "));
+  }
+
+  // Splits `[text](url)` into its text and destination, or returns undefined
+  // when the cell is not exactly one link.
+  function link(cellText) {
+    const match = /^\[(.*)\]\(([^()\s]*)\)$/u.exec(cellText);
+    return match ? { text: match[1], url: match[2] } : undefined;
+  }
+
   it("names the directory in a heading and ends with the result", () => {
     const result = check({ directory: "tools" });
     assert.match(result.summary.split("\n")[0], /^#+ .*tools/u);
@@ -747,35 +793,83 @@ describe("job summary", () => {
     assert.deepEqual(tableRows(result.summary), []);
   });
 
+  // Backslash escapes are not processed inside a code span, so the heading
+  // must show the directory as it is.
+  for (const directory of [".", "tools/sub-dir"]) {
+    it(`shows the directory ${directory} in the heading as GitHub renders it`, () => {
+      const heading = check({ directory }).summary.split("\n")[0];
+      const codeSpan = /`([^`]*)`/u.exec(heading);
+      const shown = codeSpan ? codeSpan[1] : rendered(heading.replace(/^#+\s*/u, ""));
+      assert.ok(shown === directory || shown.endsWith(` ${directory}`), `heading shows "${shown}"`);
+    });
+  }
+
   it("tabulates each finding with a linked ID, severity, packages and title", () => {
     const result = check({ run: audit([via(LODASH, "high", "lodash", "Command Injection in lodash")]) });
-    const rows = tableRows(result.summary);
-    assert.equal(rows.length, 3, result.summary);
-    for (const row of rows) assert.equal(tableCells(row).length, 4, row);
-    const cells = tableCells(rows[2]);
-    assert.equal(cells[0], `[${LODASH}](https://github.com/advisories/${LODASH})`);
+    const cells = findingCells(result.summary);
+    const id = link(cells[0]);
+    assert.ok(id, cells[0]);
+    assert.equal(rendered(id.text), LODASH);
+    assert.equal(id.url, `https://github.com/advisories/${LODASH}`);
     assert.equal(cells[1], "high");
-    assert.match(cells[2], /lodash/u);
-    assert.equal(cells[3], "Command Injection in lodash");
+    assert.equal(rendered(cells[2]), "lodash");
+    assert.equal(rendered(cells[3]), "Command Injection in lodash");
   });
 
   it("shows an advisory without a URL as plain text", () => {
     const advisory = { ...via(LODASH, "high"), url: "", source: 4242 };
-    const result = check({ run: audit([advisory]) });
-    const cells = tableCells(tableRows(result.summary)[2]);
-    assert.doesNotMatch(cells[0], /\]\(/u);
-    assert.match(cells[0], /4242/u);
+    const cells = findingCells(check({ run: audit([advisory]) }).summary);
+    assert.equal(link(cells[0]), undefined);
+    assert.ok(!hasUnescaped(cells[0], "["), cells[0]);
+    assert.match(rendered(cells[0]), /4242/u);
   });
+
+  const unsafeUrls = [
+    ["an http URL", `http://github.com/advisories/${LODASH}`],
+    ["a javascript: URL", "javascript:alert(1)"],
+    ["a URL with a space", `https://example.com/a b/${LODASH}`],
+    ["a URL with parentheses", `https://example.com/a(b)/${LODASH}`],
+    ["a URL with angle brackets", `https://example.com/<b>/${LODASH}`],
+    ["a URL with a backslash", `https://example.com/a\\b/${LODASH}`],
+    ["a URL with a pipe", `https://example.com/a|b/${LODASH}`],
+  ];
+  for (const [name, url] of unsafeUrls) {
+    it(`does not link ${name}`, () => {
+      const advisory = { ...via(LODASH, "high"), url };
+      const cells = findingCells(check({ run: audit([advisory]) }).summary);
+      assert.ok(!hasUnescaped(cells[0], "[(<"), cells[0]);
+      assert.notEqual(rendered(cells[0]), "");
+    });
+  }
 
   it("keeps the table intact when a title or package name holds a pipe or a line break", () => {
     const advisory = via(LODASH, "high", "evil|pkg\nname", "a | b\r\n| --- |\nc");
-    const result = check({ run: audit([advisory]) });
-    const rows = tableRows(result.summary);
-    assert.equal(rows.length, 3, result.summary);
-    for (const row of rows) assert.equal(tableCells(row).length, 4, row);
-    const cells = tableCells(rows[2]);
-    assert.match(cells[2], /evil\\\|pkg name/u);
-    assert.doesNotMatch(cells[3], /[\r\n]/u);
+    const cells = findingCells(check({ run: audit([advisory]) }).summary);
+    assert.equal(rendered(cells[2]), "evil|pkg name");
+    assert.equal(rendered(cells[3]), "a | b | --- | c");
+  });
+
+  const markupTitles = [
+    "[click](https://evil.example)",
+    "![x](y)",
+    "<b>x</b>",
+    "<img src=x onerror=alert(1)>",
+    "**bold** _em_ `code` ~~gone~~",
+    "&lt;b&gt; &#42;",
+  ];
+  for (const title of markupTitles) {
+    it(`renders the title ${title} as literal text`, () => {
+      const cells = findingCells(check({ run: audit([via(LODASH, "high", "lodash", title)]) }).summary);
+      assert.ok(!hasUnescaped(cells[3], "[]()<>!*_`~&"), cells[3]);
+      assert.equal(rendered(cells[3]), title);
+    });
+  }
+
+  it("renders a package name with link markup as literal text", () => {
+    const name = "[pkg](https://evil.example)";
+    const cells = findingCells(check({ run: audit([via(LODASH, "high", name)]) }).summary);
+    assert.ok(!hasUnescaped(cells[2], "[]()<>"), cells[2]);
+    assert.equal(rendered(cells[2]), name);
   });
 
   // GitHub reads `\\|` as an escaped backslash followed by a cell separator.
@@ -801,25 +895,36 @@ describe("job summary", () => {
     assert.match(items[0], /expired/u);
   });
 
-  it("lists excepted advisories with their reason, escaping pipes", () => {
-    const result = check({
-      exceptions: `${LODASH} 2026-04-01 waiting | upstream\n`,
-      run: audit([via(LODASH, "high")]),
-    });
+  it("lists excepted advisories with their reason as literal text", () => {
+    const reason = "waiting | upstream, see [issue](https://evil.example) <b>now</b>";
+    const result = check({ exceptions: `${LODASH} 2026-04-01 ${reason}\n`, run: audit([via(LODASH, "high")]) });
     assert.deepEqual(tableRows(result.summary), []);
-    const items = result.summary.split("\n").filter((line) => line.startsWith("- "));
+    const items = listItems(result.summary);
     assert.equal(items.length, 1);
-    assert.ok(items[0].includes(LODASH));
-    assert.ok(items[0].includes("waiting \\| upstream"), items[0]);
+    const text = items[0].slice(2);
+    // The item's own text holds parentheses around the severity; without a
+    // bracket before them they form no link.
+    assert.ok(!hasUnescaped(text, "[]<>|"), text);
+    assert.ok(rendered(text).includes(LODASH), text);
+    assert.ok(rendered(text).endsWith(reason), text);
   });
 
-  it("says the audit could not run, on one line, for a tool error", () => {
-    const result = check({
-      run: { status: null, stdout: "", stderr: "", error: new Error("first\nsecond | third") },
-    });
+  it("lists an invalid line's text as literal text", () => {
+    const result = check({ exceptions: `[x](https://evil.example) 2026-04-01 reason\n` });
+    const items = listItems(result.summary);
+    assert.equal(items.length, 1);
+    assert.ok(!hasUnescaped(items[0].slice(2), "[]()<>"), items[0]);
+    assert.ok(rendered(items[0]).includes("[x](https://evil.example)"), items[0]);
+  });
+
+  it("says the audit could not run, on one line and as literal text, for a tool error", () => {
+    const message = "first\nsecond | third [x](https://evil.example) <b>";
+    const result = check({ run: { status: null, stdout: "", stderr: "", error: new Error(message) } });
     const line = result.summary.split("\n").find((text) => text.startsWith("The audit could not run: "));
     assert.ok(line, result.summary);
-    assert.ok(line.includes("first second \\| third"), line);
+    const detail = line.slice("The audit could not run: ".length);
+    assert.ok(!hasUnescaped(detail, "[]()<>|"), detail);
+    assert.ok(rendered(detail).includes("first second | third [x](https://evil.example) <b>"), detail);
     assert.match(lastLine(result.summary), /^Result: /u);
   });
 });
@@ -931,6 +1036,9 @@ exit "$(cat fake-status)"
     ["two directories with --warn-only", ["--warn-only", "tools", "."]],
     ["a directory outside the root with --warn-only", ["--warn-only", "../outside"]],
     ["an unknown option with --warn-only", ["--warn-only", "--fail-on-stale"]],
+    ["two directories after --", ["--", "tools", "."]],
+    ["a directory before -- and another after it", ["tools", "--", "."]],
+    ["a directory outside the root after --", ["--", "../outside"]],
   ];
   for (const [name, args] of usageErrors) {
     it(`rejects ${name} as a usage error without running npm`, () => {
@@ -943,6 +1051,37 @@ exit "$(cat fake-status)"
       assert.deepEqual(result.calls, []);
     });
   }
+
+  it("treats an argument after -- as the directory, not as an option", () => {
+    const root = makeRoot();
+    tree(root, "--warn-only", audit([via(LODASH, "high")]));
+    const result = run(["--root", root, "--", "--warn-only"]);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /::error title=Vulnerable dependency::--warn-only: /u);
+    assert.deepEqual(
+      result.calls.map((call) => call.split(" ")[0]),
+      [join(root, "--warn-only")],
+    );
+  });
+
+  it("keeps options given before --", () => {
+    const root = makeRoot();
+    tree(root, "tools", audit([via(LODASH, "high")]));
+    const result = run(["--warn-only", "--root", root, "--", "tools"]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /::warning title=Vulnerable dependency::tools: /u);
+  });
+
+  it("audits the current directory when nothing follows --", () => {
+    const root = makeRoot();
+    tree(root, ".", CLEAN);
+    const result = run(["--root", root, "--"]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(
+      result.calls.map((call) => call.split(" ")[0]),
+      [root],
+    );
+  });
 
   it("appends the summary to GITHUB_STEP_SUMMARY", () => {
     const root = makeRoot();
