@@ -470,10 +470,21 @@ calls `vuln-scan.yml` daily for `tools`, whose dependencies every npm
 release build installs and runs, and for the fixture package. A finding in
 either opens the `vuln-scan` issue.
 
-`license-checker-rseidelsohn` depends on npm's own libraries, which ask
-for versions of `glob`, `minimatch`, `tar` and `undici` with open
-advisories. The `overrides` in `tools/package.json` raise them to fixed
-versions, some across a major version.
+[`license-checker-rseidelsohn`](https://github.com/RSeidelsohn/license-checker-rseidelsohn)
+5.0.1 pins `@npmcli/arborist` 9.6.0, and npm's libraries under it ask for
+versions of four packages with published advisories. The `overrides` in
+`tools/package.json` move each one to a major version that has fixed
+releases, with the floor at the first release that fixes every advisory
+the project has published. The table links the advisory that sets each
+floor. Remove an override once the ranges that every package asks for
+exclude the affected versions.
+
+| Override               | Asked for                              | Why this range                                                                                                                                                                                                                   |
+| ---------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `glob` `^14.0.9`       | `^13` by `cacache` and two others      | No 13.x release fixes every advisory. 14.0.9 fixes [GHSA-c2rc-mfgr-7g6v](https://github.com/isaacs/node-glob/security/advisories/GHSA-c2rc-mfgr-7g6v), which affects every 14.x release before it                                |
+| `minimatch` `^11.0.12` | `^10` by `@npmcli/arborist` and others | No 10.x release fixes every advisory. 11.0.12 fixes [GHSA-49wm-jrhm-7jr8](https://github.com/isaacs/minimatch/security/advisories/GHSA-49wm-jrhm-7jr8), which affects 11.0.3 through 11.0.11                                     |
+| `tar` `^8.1.5`         | `^7` by `node-gyp` and `pacote`        | Every 7.x release is affected. 8.1.5 fixes [GHSA-qxp6-2fh7-hvwj](https://github.com/isaacs/node-tar/security/advisories/GHSA-qxp6-2fh7-hvwj), which affects 8.0.0 through 8.1.4                                                  |
+| `undici` `^6.29.2`     | `^6.25.0` by `node-gyp` 12             | [6.29.2](https://github.com/nodejs/undici/releases/tag/v6.29.2) fixes four advisories in 6.29.1 and stays on the 6.x line that `node-gyp` 12 accepts. `node-gyp` asks for 8.x from 13.0.1, which `@npmcli/arborist` 10 brings in |
 
 Run the same checks locally:
 
