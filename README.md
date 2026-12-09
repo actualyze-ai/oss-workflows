@@ -379,9 +379,11 @@ request changed shows up as a Dependabot alert. When a fixed version is
 available and fits the dependency tree, a Dependabot security update opens
 the pull request that applies it. Security updates are the expected fix.
 The exception file is for advisories they cannot resolve, within the limits
-in [Audit exceptions](#audit-exceptions). For a development dependency that
-includes one with no fixed version yet or one whose fix needs a major
-upgrade of the package that depends on it.
+in [Audit exceptions](#audit-exceptions). In a development dependency that
+neither ships nor runs in the release pipeline, an advisory that is not a
+Known Exploited Vulnerability can be excepted when it has no fixed version
+yet or when its fix needs a major upgrade of the package that depends on
+it.
 
 The same audit runs locally from a package's repository root.
 
@@ -425,15 +427,16 @@ package that ships inside the published package, an advisory in build
 tooling, which counts as shipped because it runs in the release pipeline,
 and any Known Exploited Vulnerability can be excepted only when fixing it
 is out of our control. That means the vulnerable code is vendored code we
-cannot change, or no fixed release of the vulnerable package exists and the
-dependency that brings it in cannot be dropped or replaced. A fix that
-needs a major upgrade of one of our own dependencies is within our control.
-Such an exception, like any Critical or High finding, needs a written
-justification. Its line links the upstream issue or advisory that tracks
-the fix or, for vendored code, the record that explains why the code cannot
-be changed. Record the same reason on the matching Dependabot alert, so the
-alert list and the file agree. When an advisory has no Dependabot alert,
-link the record that tracks it from the line.
+cannot change, or no fixed release of the vulnerable package exists and we
+cannot remove it from the dependency tree by dropping or replacing a
+dependency. A fix that needs a major upgrade of one of our own dependencies
+is within our control. Such an exception, like any Critical or High
+finding, needs a written justification. Its line links the upstream issue
+or advisory that tracks the fix or, for vendored code, the record that
+explains why the code cannot be changed. Record the same reason on the
+matching Dependabot alert, so the alert list and the file agree. When an
+advisory has no Dependabot alert, link the record that tracks it from the
+line.
 
 ## Policy files
 
