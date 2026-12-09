@@ -381,7 +381,8 @@ the pull request that applies it. Security updates are the expected fix.
 The exception file is for advisories they cannot resolve, within the limits
 in [Audit exceptions](#audit-exceptions). In a development dependency that
 neither ships nor runs in the release pipeline, an advisory that is not a
-Known Exploited Vulnerability can be excepted when it has no fixed version
+Known Exploited Vulnerability can be excepted, for example when it does not
+affect how the repository uses the package, when it has no fixed version
 yet or when its fix needs a major upgrade of the package that depends on
 it.
 
