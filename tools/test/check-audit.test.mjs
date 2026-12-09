@@ -638,6 +638,39 @@ describe("reading the exception file", () => {
     assert.match(result.output, /symbolic link/u);
   });
 
+  // Opening a FIFO for reading blocks until a writer appears, and a blocked
+  // synchronous open cannot be interrupted in-process, so the check runs in
+  // a child process with a deadline.
+  it("exits 2 promptly when the exception file is a FIFO, and 0 with warnOnly", { timeout: 20_000 }, (t) => {
+    const root = makeRoot();
+    const fifo = spawnSync("mkfifo", [join(root, ".github/audit-exceptions.txt")]);
+    if (fifo.error || fifo.status !== 0) {
+      t.skip("mkfifo is not available");
+      return;
+    }
+    const module = new URL("../check-audit.mjs", import.meta.url).href;
+    const program = `
+      import { checkAudit } from ${JSON.stringify(module)};
+      const report = ${JSON.stringify(findings)};
+      const run = (warnOnly) =>
+        checkAudit({ root: ${JSON.stringify(root)}, today: "${TODAY}", warnOnly, runAudit: () => report });
+      console.log(JSON.stringify({ strict: run(false), warnOnly: run(true) }));
+    `;
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", program], {
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    assert.equal(child.error?.code, undefined, "the check blocked on the FIFO");
+    assert.equal(child.status, 0, child.stderr);
+    const { strict, warnOnly } = JSON.parse(child.stdout);
+    const strictOutput = strict.lines.join("\n");
+    assert.equal(strict.exitCode, 2);
+    assert.match(strictOutput, /::error title=Audit could not run::.*not a regular file/u);
+    assert.doesNotMatch(strictOutput, /Vulnerable dependency|Excepted advisory/u);
+    assert.equal(warnOnly.exitCode, 0);
+    assert.match(warnOnly.lines.join("\n"), /::warning title=Audit could not run::.*not a regular file/u);
+  });
+
   it("exits 2 when the exception file is a dangling symbolic link", () => {
     const root = makeRoot();
     symlinkSync(join(root, "nowhere.txt"), join(root, ".github/audit-exceptions.txt"));

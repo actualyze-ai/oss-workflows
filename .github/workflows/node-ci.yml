@@ -63,10 +63,11 @@ jobs:
   # Reports advisories in the caller's lockfile as warnings and in the job
   # summary, and never fails: findings block releases in release-npm.yml
   # and open an issue from vuln-scan.yml, not pull requests. Every step
-  # after the runner hardening continues on error, and the last step turns
-  # any failure into a warning. npm audit reads the lockfile, so nothing is
-  # installed and one Node.js version, the first the caller tests, is
-  # enough. The job uploads no artifacts and writes no cache.
+  # continues on error and runs only when the steps before it succeeded,
+  # and the last step reports a step that failed or did not run as a
+  # warning. npm audit reads the lockfile, so nothing is installed and one
+  # Node.js version, the first the caller tests, is enough. The job uploads
+  # no artifacts and writes no cache.
   dependency-audit:
     name: dependency audit
     runs-on: ubuntu-latest
@@ -74,12 +75,15 @@ jobs:
       contents: read
     steps:
       - name: Harden runner
+        id: harden
+        continue-on-error: true
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
 
       - name: Check out
         id: checkout
+        if: steps.harden.outcome == 'success'
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,6 +92,7 @@ jobs:
 
       - name: Check out the policy tools
         id: tools
+        if: steps.checkout.outcome == 'success'
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,6 +104,7 @@ jobs:
 
       - name: Set up Node.js
         id: node
+        if: steps.tools.outcome == 'success'
         continue-on-error: true
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -107,19 +113,19 @@ jobs:
 
       - name: Audit the full dependency tree
         id: audit
+        if: steps.node.outcome == 'success'
         continue-on-error: true
         env:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: node workflows/tools/check-audit.mjs --warn-only --root package -- "$WORKING_DIRECTORY"
 
       - name: Report an audit that could not run
-        if: >-
-          steps.checkout.outcome == 'failure' || steps.tools.outcome == 'failure' ||
-          steps.node.outcome == 'failure' || steps.audit.outcome == 'failure'
+        if: steps.audit.outcome != 'success'
+        continue-on-error: true
         run: |
-          message="The dependency audit could not run; see the failed step above. Pull requests are not blocked on it."
+          message="The dependency audit could not run; see the first failed step above. Pull requests are not blocked on it."
           echo "::warning title=Dependency audit could not run::$message"
-          printf '### Dependency audit\n\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Dependency audit\n\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY" || true
 
   workflow-lint:
     name: workflow lint
