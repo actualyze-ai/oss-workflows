@@ -165,6 +165,113 @@ jobs:
       tag: ${{ inputs.tag }}
 ```
 
+### Dependabot in a calling repository
+
+Dependabot treats each pinned workflow file as its own dependency. Without
+a group, a new tag here opens one pull request per caller workflow, so the
+pins can end up on different commits. The `oss-workflows` group below
+moves every pin to the same commit in one pull request. A maintainer
+merges it by hand after reading this repository's diff between the old
+and new commits. Every change to the workflows, `tools/` and the policy
+lists here needs a release approver's review, and only release approvers
+create tags. The group therefore skips the cooldown, and the pull request
+arrives on the first Monday after a tag. The group has no `update-types`
+limit, so a major version arrives in the same pull request.
+
+The patterns match `actualyze-ai/oss-workflows/` followed by the workflow
+path, which is how Dependabot names a pinned reusable workflow, and no
+other repository.
+
+Start from this configuration and keep a comment beside each
+repository-specific choice.
+
+```yaml
+version: 2
+# Every entry sets `commit-message`, so a pull request's title follows
+# Conventional Commits (`build(deps): …`, `build(deps-dev): …`,
+# `ci(deps): …`) instead of a prefix Dependabot infers from history.
+# Every entry sets `labels`, so pull requests carry `dependencies` without
+# the ecosystem label Dependabot adds by default. Create the label first,
+# because Dependabot ignores a configured label that does not exist.
+updates:
+  # The package. The production and dev groups take minor and patch
+  # updates, so a major version arrives in a pull request of its own.
+  # The host group moves the host SDK packages together, majors included.
+  # Security updates stay ungrouped, so each fix lands on its own.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    labels:
+      - "dependencies"
+    cooldown:
+      default-days: 7
+    ignore:
+      # The type definitions track the oldest Node.js in engines.node.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # Exact pins that move by hand go here, each with its reason. An
+      # entry that lists every update type stops version updates only, so
+      # a security update for the package still opens a pull request.
+    groups:
+      # A dependency goes to the first group it matches. The
+      # exclude-patterns keep each group's meaning independent of order.
+      host: # name it after the host
+        patterns: ["<host SDK packages>"]
+      production:
+        dependency-type: "production"
+        update-types: ["minor", "patch"]
+        exclude-patterns: ["<host SDK packages>"]
+      dev:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]
+        exclude-patterns: ["<host SDK packages>"]
+
+  # Actions and the reusable workflows pinned from actualyze-ai/oss-workflows.
+  # The oss-workflows group moves every pin to the same commit in one pull
+  # request, which a maintainer merges after reading the oss-workflows
+  # diff. Release approvers review changes to oss-workflows' workflows and
+  # create its tags, so its pins skip the cooldown.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    labels:
+      - "dependencies"
+    cooldown:
+      default-days: 7
+      exclude:
+        - "actualyze-ai/oss-workflows/*"
+    groups:
+      oss-workflows:
+        applies-to: version-updates
+        patterns:
+          - "actualyze-ai/oss-workflows/*"
+      github-actions:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "actualyze-ai/oss-workflows/*"
+      github-actions-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+```
+
+A package without a host SDK drops the `host` group and the
+`exclude-patterns` that name it.
+
 ### Contract tests
 
 `contract-tests.yml` runs its job in the `contract-tests` environment,
@@ -374,10 +481,40 @@ zizmor .
 (cd fixtures/npm-package && npm ci && npm run check && npm audit signatures)
 ```
 
+[`codeql-analysis.yml`](.github/workflows/codeql-analysis.yml) calls
+`codeql.yml` on this repository's own code, so CodeQL analyzes the
+workflows and the JavaScript in `tools/` and the fixture package on every
+pull request, on `main` and weekly.
+
 [`.github/actionlint.yaml`](.github/actionlint.yaml) silences two actionlint
 errors for GitHub features newer than actionlint 1.7.12: the
 `job.workflow_repository` and `job.workflow_sha` contexts, and the
 `$/` self-repository syntax.
+
+## Maintenance
+
+[`.github/dependabot.yml`](.github/dependabot.yml) keeps the pinned
+actions and the npm packages in `tools/` and the fixture current. Two tool
+versions in [`node-ci.yml`](.github/workflows/node-ci.yml) move by hand.
+Check them at least once a quarter.
+
+- The actionlint image is pinned by digest
+  (`docker://rhysd/actionlint@sha256:… # 1.7.12`). Dependabot does not
+  read `docker://` references. When actionlint has a newer release, also
+  check whether the ignores in `.github/actionlint.yaml` are still needed.
+- The zizmor version is the `version` input of both zizmor steps. Moving
+  `zizmor-action` changes only that action's default, so the input keeps
+  the binary where it is.
+
+These commands print the latest versions and the digest to pin. Docker
+Hub tags drop the leading `v` of the release tag.
+
+```bash
+tag="$(gh release view --repo rhysd/actionlint --json tagName --jq .tagName)"
+echo "actionlint $tag"
+curl -s "https://hub.docker.com/v2/repositories/rhysd/actionlint/tags/${tag#v}" | jq -r .digest
+gh release view --repo zizmorcore/zizmor --json tagName --jq '"zizmor " + .tagName'
+```
 
 ## Security
 
