@@ -470,10 +470,19 @@ calls `vuln-scan.yml` daily for `tools`, whose dependencies every npm
 release build installs and runs, and for the fixture package. A finding in
 either opens the `vuln-scan` issue.
 
-`license-checker-rseidelsohn` depends on npm's own libraries, which ask
-for versions of `glob`, `minimatch`, `tar` and `undici` with open
-advisories. The `overrides` in `tools/package.json` raise them to fixed
-versions, some across a major version.
+[`license-checker-rseidelsohn`](https://github.com/RSeidelsohn/license-checker-rseidelsohn)
+5.0.1 pins `@npmcli/arborist` 9.6.0, and npm's libraries under it ask for
+versions of four packages with open advisories. The `overrides` in
+`tools/package.json` raise each one to the lowest major version that has
+every fix. Remove an override once every package that asks for it accepts a
+fixed version.
+
+| Override               | Asked for                              | Why this range                                                                                                                                                                                     |
+| ---------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `glob` `^14.0.7`       | `^13` by `cacache` and two others      | No 13.x release fixes every advisory. 14.0.6 is the first that does                                                                                                                                |
+| `minimatch` `^11.0.10` | `^10` by `@npmcli/arborist` and others | No 10.x release fixes every advisory                                                                                                                                                               |
+| `tar` `^8.0.4`         | `^7` by `node-gyp` and `pacote`        | Every 7.x release is affected                                                                                                                                                                      |
+| `undici` `^6.29.2`     | `^6.25.0` by `node-gyp` 12             | 6.29.2 is the newest security release on the 6.x line, which `node-gyp` 12 accepts. 7.x and 8.x are newer, but `node-gyp` only asks for 8.x from version 13, which `@npmcli/arborist` 10 brings in |
 
 Run the same checks locally:
 
