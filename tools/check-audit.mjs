@@ -1,34 +1,29 @@
-// Usage: node check-audit.mjs [--root <repository-root>] [--fail-on-stale] [<directory>...]
+// Usage: node check-audit.mjs [--root <repository-root>] [--warn-only] [<directory>]
 //
-// Runs `npm audit` over the full dependency tree of each <directory>,
-// given relative to the repository root (default "."), and fails on any
+// Runs `npm audit` over the full dependency tree of <directory>, given
+// relative to the repository root (default "."), and fails on any
 // advisory of moderate or higher severity that no line of
 // <repository-root>/.github/audit-exceptions.txt covers. The root
 // defaults to the current directory.
 //
 // Each exception line reads
 //
-//   <GHSA-ID> <expires YYYY-MM-DD> <directory or *> <reason>
+//   <GHSA-ID> <expires YYYY-MM-DD> <reason>
 //
-// The directory scopes the line to the audit of that directory; `*`
-// covers every audited directory. A line fails the audit when it is
-// malformed, when its expiry date has passed, or when the expiry is more
-// than 90 days after the day of the run. `#` starts a comment line.
-//
-// A line whose advisory the audit no longer reports is stale. Stale lines
-// are warnings, so a dependency update that fixes an excepted advisory
-// passes; --fail-on-stale makes them failures. A `*` line is stale only
-// when none of the directories audited in the same run reports its
-// advisory, so it is never stale when one directory is audited.
-//
-// The exception file must be a regular file, and neither it nor `.github`
-// may be a symbolic link.
+// A line fails the audit when it is malformed, when its expiry date has
+// passed, or when the expiry is more than 90 days after the day of the
+// run. `#` starts a comment line. The exception file must be a regular
+// file, and neither it nor `.github` may be a symbolic link.
 //
 // Exit codes: 0 when every advisory at moderate or higher is excepted,
 // 1 on findings, 2 when the audit could not run or its report could not
-// be read. A tool error never counts as a clean audit.
+// be read. A tool error never counts as a clean audit. With --warn-only
+// the same results are reported as warnings and the exit code is 0.
+//
+// When GITHUB_STEP_SUMMARY is set, the result is also appended to the job
+// summary.
 import { spawnSync } from "node:child_process";
-import { lstatSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -88,7 +83,7 @@ function addDays(date, days) {
 /**
  * Parses the exception file. `today` is the run date as YYYY-MM-DD in
  * UTC. Returns the lines that may except an advisory and the problems
- * that fail the audit: malformed, duplicated, expired, or too far out.
+ * that fail the audit: malformed, expired, or too far out.
  */
 export function parseExceptions(text, today) {
   const todayDate = parseDate(today);
@@ -96,15 +91,14 @@ export function parseExceptions(text, today) {
   const latest = addDays(todayDate, MAX_EXCEPTION_DAYS);
   const entries = [];
   const problems = [];
-  const seen = new Set();
   text.split(/\r?\n/u).forEach((raw, index) => {
     const line = index + 1;
     const trimmed = raw.trim();
     if (trimmed === "" || trimmed.startsWith("#")) return;
-    const [id, expires, directory, ...reasonWords] = trimmed.split(/\s+/u);
+    const [id, expires, ...reasonWords] = trimmed.split(/\s+/u);
     const problem = (message) => problems.push({ line, message });
     if (!GHSA_ID.test(id)) {
-      problem(`"${id}" is not a GHSA ID; expected <GHSA-ID> <expires YYYY-MM-DD> <directory or *> <reason>`);
+      problem(`"${id}" is not a GHSA ID; expected <GHSA-ID> <expires YYYY-MM-DD> <reason>`);
       return;
     }
     const expiresDate = parseDate(expires ?? "");
@@ -112,22 +106,11 @@ export function parseExceptions(text, today) {
       problem(`"${expires ?? ""}" is not a YYYY-MM-DD expiry date`);
       return;
     }
-    const scope = directory === "*" ? "*" : normalizeDirectory(directory ?? "");
-    if (!scope) {
-      problem(`"${directory ?? ""}" is not a directory relative to the repository root or *`);
-      return;
-    }
     if (reasonWords.length === 0) {
-      problem(`${id} needs a reason after the directory`);
+      problem(`${id} needs a reason after the expiry date`);
       return;
     }
-    const entry = { id: normalizeGhsa(id), expires, directory: scope, reason: reasonWords.join(" "), line };
-    const key = `${entry.id} ${entry.directory}`;
-    if (seen.has(key)) {
-      problem(`${entry.id} is already listed for ${entry.directory}`);
-      return;
-    }
-    seen.add(key);
+    const entry = { id: normalizeGhsa(id), expires, reason: reasonWords.join(" "), line };
     if (expiresDate < todayDate) {
       problem(`the exception for ${entry.id} expired on ${expires}`);
       return;
@@ -214,7 +197,6 @@ export function parseAuditReport(result) {
       const id = ghsa ? normalizeGhsa(ghsa) : url || `npm advisory ${via.source}`;
       const advisory = advisories.get(id) ?? {
         id,
-        ghsa: Boolean(ghsa),
         severity: via.severity,
         title: typeof via.title === "string" ? via.title : "",
         url,
@@ -277,50 +259,19 @@ function strongestAdvisoryRank(vulnerabilities, name, seen = new Set()) {
 }
 
 /**
- * Compares the audits of `directories` with the exception entries.
- * `reports` maps each directory to its advisories, or to an
- * AuditToolError. Returns everything the run reports, per directory.
+ * Splits the advisories at moderate or higher into the ones an exception
+ * entry covers and the ones it does not.
  */
-export function evaluate({ directories, reports, entries, failOnStale = false }) {
-  const toolErrors = [];
+export function evaluate(advisories, entries) {
   const findings = [];
   const excepted = [];
-  const stale = [];
-
-  for (const directory of directories) {
-    const report = reports.get(directory);
-    if (report instanceof AuditToolError || !(report instanceof Map)) {
-      toolErrors.push({ directory, message: report?.message ?? "no audit report" });
-      continue;
-    }
-    for (const advisory of report.values()) {
-      if (SEVERITY_RANK[advisory.severity] < GATED_RANK) continue;
-      const entry = entries.find(
-        (candidate) =>
-          candidate.id === advisory.id && (candidate.directory === directory || candidate.directory === "*"),
-      );
-      if (entry) excepted.push({ directory, advisory, entry });
-      else findings.push({ directory, advisory });
-    }
-    for (const entry of entries) {
-      if (entry.directory === directory && !report.has(entry.id)) stale.push({ entry, directories: [directory] });
-    }
+  for (const advisory of advisories.values()) {
+    if (SEVERITY_RANK[advisory.severity] < GATED_RANK) continue;
+    const entry = entries.find((candidate) => candidate.id === advisory.id);
+    if (entry) excepted.push({ advisory, entry });
+    else findings.push(advisory);
   }
-
-  // A `*` line is stale only if every audited directory has a report and
-  // none of them lists the advisory.
-  if (directories.length > 1 && toolErrors.length === 0) {
-    for (const entry of entries) {
-      if (entry.directory === "*" && directories.every((directory) => !reports.get(directory).has(entry.id))) {
-        stale.push({ entry, directories: [...directories] });
-      }
-    }
-  }
-
-  let exitCode = EXIT_CLEAN;
-  if (findings.length > 0 || (failOnStale && stale.length > 0)) exitCode = EXIT_FINDINGS;
-  if (toolErrors.length > 0) exitCode = EXIT_TOOL_ERROR;
-  return { exitCode, toolErrors, findings, excepted, stale };
+  return { findings, excepted };
 }
 
 /** Escapes text for the data part of a GitHub Actions workflow command. */
@@ -344,20 +295,58 @@ export function alertSearchUrl(id, { serverUrl = "https://github.com", repositor
   return `${serverUrl}/${repository}/security/dependabot?q=${encodeURIComponent(id)}`;
 }
 
-/** Formats the result of evaluate() as log lines with workflow commands. */
-export function formatResult(result, { problems = [], failOnStale = false, repository, serverUrl } = {}) {
+/** Makes untrusted text safe for one cell of a Markdown table. */
+function cell(text) {
+  return String(text)
+    .replace(/[\r\n]+/gu, " ")
+    .replaceAll("\\", "\\\\")
+    .replaceAll("|", "\\|");
+}
+
+/** Links `text` to `url` only when the URL cannot break out of a table cell. */
+function cellLink(text, url) {
+  return /^https:\/\/[^\s|()<>\\]+$/u.test(url) ? `[${cell(text)}](${url})` : cell(text);
+}
+
+/**
+ * Formats a result as log lines with workflow commands and as Markdown
+ * for the job summary. Failures are errors, or warnings with `warnOnly`.
+ */
+export function formatResult(
+  { directory, toolError, problems = [], findings = [], excepted = [] },
+  { warnOnly = false, repository, serverUrl } = {},
+) {
+  const level = warnOnly ? "warning" : "error";
   const lines = [];
-  for (const { directory, message } of result.toolErrors) {
-    lines.push(command("error", "Audit could not run", `${directory}: ${message}`));
+  const summary = [`### Dependency audit of \`${cell(directory)}\``, ""];
+
+  if (toolError) {
+    lines.push(command(level, "Audit could not run", `${directory}: ${toolError}`));
+    summary.push(`The audit could not run: ${cell(toolError)}`, "");
   }
   for (const { line, message } of problems) {
-    lines.push(command("error", "Invalid audit exception", `${EXCEPTIONS_FILE} line ${line}: ${message}`));
+    lines.push(command(level, "Invalid audit exception", `${EXCEPTIONS_FILE} line ${line}: ${message}`));
   }
-  for (const { directory, advisory } of result.findings) {
+  if (problems.length > 0) {
+    summary.push(`Invalid lines in \`${EXCEPTIONS_FILE}\`:`, "");
+    for (const { line, message } of problems) summary.push(`- Line ${line}: ${cell(message)}`);
+    summary.push("");
+  }
+  for (const advisory of findings) {
     const where = advisory.url ? ` ${advisory.url}` : "";
-    lines.push(command("error", "Vulnerable dependency", `${directory}: ${describeAdvisory(advisory)}${where}`));
+    lines.push(command(level, "Vulnerable dependency", `${directory}: ${describeAdvisory(advisory)}${where}`));
   }
-  for (const { directory, advisory, entry } of result.excepted) {
+  if (findings.length > 0) {
+    summary.push("| Advisory | Severity | Packages | Title |", "| --- | --- | --- | --- |");
+    for (const advisory of findings) {
+      const id = cellLink(advisory.id, advisory.url);
+      summary.push(
+        `| ${id} | ${advisory.severity} | ${cell([...advisory.packages].sort().join(", "))} | ${cell(advisory.title)} |`,
+      );
+    }
+    summary.push("");
+  }
+  for (const { advisory, entry } of excepted) {
     const search = alertSearchUrl(advisory.id, { repository, serverUrl });
     const alert = search ? ` Dependabot alerts: ${search}` : "";
     lines.push(
@@ -368,21 +357,20 @@ export function formatResult(result, { problems = [], failOnStale = false, repos
       ),
     );
   }
-  for (const { entry, directories } of result.stale) {
-    lines.push(
-      command(
-        failOnStale ? "error" : "warning",
-        "Stale audit exception",
-        `${EXCEPTIONS_FILE} line ${entry.line}: ${entry.id} is no longer reported in ${directories.join(", ")}; remove the line`,
-      ),
-    );
+  if (excepted.length > 0) {
+    summary.push("Excepted:", "");
+    for (const { advisory, entry } of excepted) {
+      summary.push(`- ${cell(advisory.id)} (${advisory.severity}) until ${entry.expires}: ${cell(entry.reason)}`);
+    }
+    summary.push("");
   }
-  const outcome =
-    result.exitCode === EXIT_TOOL_ERROR
-      ? "the audit could not run"
-      : `${result.findings.length} findings, ${result.excepted.length} excepted, ${result.stale.length} stale exceptions`;
+
+  const outcome = toolError
+    ? "the audit could not run"
+    : `${findings.length} findings, ${excepted.length} excepted, ${problems.length} invalid exceptions`;
   lines.push(`Audit result: ${outcome}.`);
-  return lines;
+  summary.push(`Result: ${outcome}.`, "");
+  return { lines, summary: `${summary.join("\n")}\n` };
 }
 
 /** Runs `npm audit` over the full tree in `cwd`, whatever the caller's npm configuration omits. */
@@ -429,62 +417,57 @@ export function readExceptions(root) {
 }
 
 /**
- * Audits `directories` under `root` against the exception file and
- * returns the exit code and log lines. `runAudit` and `today` stand in
- * for npm and the clock in tests.
+ * Audits `directory` under `root` against the exception file and returns
+ * the exit code, log lines and job summary. `runAudit` and `today` stand
+ * in for npm and the clock in tests.
  */
 export function checkAudit({
   root = ".",
-  directories = ["."],
-  failOnStale = false,
+  directory = ".",
+  warnOnly = false,
   today = new Date().toISOString().slice(0, 10),
   runAudit = runNpmAudit,
   repository,
   serverUrl,
 }) {
-  let exceptionsText;
+  const options = { warnOnly, repository, serverUrl };
+  const finish = (exitCode, result) => ({
+    exitCode: warnOnly ? EXIT_CLEAN : exitCode,
+    ...formatResult({ directory, ...result }, options),
+  });
+
+  let entries;
+  let problems;
+  let advisories;
   try {
-    exceptionsText = readExceptions(root);
+    ({ entries, problems } = parseExceptions(readExceptions(root), today));
+    advisories = parseAuditReport(runAudit(join(root, directory)));
   } catch (error) {
     if (!(error instanceof AuditToolError)) throw error;
-    return {
-      exitCode: EXIT_TOOL_ERROR,
-      lines: [command("error", "Audit could not run", error.message), "Audit result: the audit could not run."],
-    };
+    return finish(EXIT_TOOL_ERROR, { toolError: error.message, problems });
   }
-  const { entries, problems } = parseExceptions(exceptionsText, today);
-
-  const reports = new Map();
-  for (const directory of directories) {
-    try {
-      reports.set(directory, parseAuditReport(runAudit(join(root, directory))));
-    } catch (error) {
-      if (!(error instanceof AuditToolError)) throw error;
-      reports.set(directory, error);
-    }
-  }
-  const result = evaluate({ directories, reports, entries, failOnStale });
-  if (problems.length > 0 && result.exitCode === EXIT_CLEAN) result.exitCode = EXIT_FINDINGS;
-  return { exitCode: result.exitCode, lines: formatResult(result, { problems, failOnStale, repository, serverUrl }) };
+  const { findings, excepted } = evaluate(advisories, entries);
+  const failed = findings.length > 0 || problems.length > 0;
+  return finish(failed ? EXIT_FINDINGS : EXIT_CLEAN, { problems, findings, excepted });
 }
 
 function parseArguments(argv) {
-  const options = { root: ".", failOnStale: false, directories: [] };
+  const options = { root: ".", warnOnly: false, directory: undefined };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
-    if (argument === "--fail-on-stale") options.failOnStale = true;
+    if (argument === "--warn-only") options.warnOnly = true;
     else if (argument === "--root") {
       options.root = argv[index + 1];
       index += 1;
       if (!options.root) throw new Error("--root needs a directory");
     } else if (argument.startsWith("--")) throw new Error(`unknown option ${argument}`);
+    else if (options.directory !== undefined) throw new Error("give one directory to audit");
     else {
-      const directory = normalizeDirectory(argument);
-      if (!directory) throw new Error(`"${argument}" is not a directory relative to the repository root`);
-      if (!options.directories.includes(directory)) options.directories.push(directory);
+      options.directory = normalizeDirectory(argument);
+      if (!options.directory) throw new Error(`"${argument}" is not a directory relative to the repository root`);
     }
   }
-  if (options.directories.length === 0) options.directories.push(".");
+  options.directory ??= ".";
   return options;
 }
 
@@ -494,18 +477,25 @@ function main() {
     options = parseArguments(process.argv.slice(2));
   } catch (error) {
     console.error(`check-audit: ${error.message}`);
-    console.error("usage: node check-audit.mjs [--root <repository-root>] [--fail-on-stale] [<directory>...]");
+    console.error("usage: node check-audit.mjs [--root <repository-root>] [--warn-only] [<directory>]");
     process.exit(EXIT_TOOL_ERROR);
   }
-  const { exitCode, lines } = checkAudit({
+  const { exitCode, lines, summary } = checkAudit({
     ...options,
     repository: process.env.GITHUB_REPOSITORY,
     serverUrl: process.env.GITHUB_SERVER_URL,
   });
   for (const line of lines) console.log(line);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+    } catch (error) {
+      console.log(command("warning", "No job summary", `cannot write the job summary: ${error.message}`));
+    }
+  }
   process.exitCode = exitCode;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main();
 }

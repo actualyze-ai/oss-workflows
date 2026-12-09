@@ -60,9 +60,11 @@ jobs:
       - name: Verify registry signatures and attestations
         run: npm audit signatures
 
-  # The audit reads the lockfile, so it runs once, on the first Node.js
-  # version the caller tests. It reads exceptions from
-  # .github/audit-exceptions.txt in the calling repository.
+  # Reports advisories in the caller's lockfile as warnings and in the job
+  # summary, and never fails: findings block releases in release-npm.yml
+  # and open an issue from vuln-scan.yml, not pull requests. npm audit
+  # reads the lockfile, so nothing is installed and one Node.js version,
+  # the first the caller tests, is enough.
   dependency-audit:
     name: dependency audit
     runs-on: ubuntu-latest
@@ -95,14 +97,10 @@ jobs:
           node-version: ${{ fromJSON(inputs.node-versions)[0] }}
           package-manager-cache: false
 
-      - name: Install dependencies without running scripts
-        working-directory: package/${{ inputs.working-directory }}
-        run: npm ci --ignore-scripts
-
       - name: Audit the full dependency tree
         env:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
-        run: node workflows/tools/check-audit.mjs --root package "$WORKING_DIRECTORY"
+        run: node workflows/tools/check-audit.mjs --warn-only --root package "$WORKING_DIRECTORY"
 
   workflow-lint:
     name: workflow lint

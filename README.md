@@ -11,7 +11,7 @@ moves its pin, which Dependabot proposes as a pull request.
 
 | Workflow                                                           | Runs                                                                                                                                                      | Caller triggers                                             |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| [`node-ci.yml`](.github/workflows/node-ci.yml)                     | `npm ci`, the check script, `npm audit signatures`, the [dependency audit](#dependency-audit), actionlint, zizmor                                         | `pull_request`, `merge_group`, `push` to `main`             |
+| [`node-ci.yml`](.github/workflows/node-ci.yml)                     | `npm ci`, the check script, `npm audit signatures`, the [dependency audit](#dependency-audit) as warnings, actionlint, zizmor                             | `pull_request`, `merge_group`, `push` to `main`             |
 | [`codeql.yml`](.github/workflows/codeql.yml)                       | CodeQL advanced setup with `build-mode: none`                                                                                                             | `pull_request`, `merge_group`, `push`, weekly schedule      |
 | [`dependency-review.yml`](.github/workflows/dependency-review.yml) | Blocks new vulnerable, denied, or disallowed-license dependencies                                                                                         | `pull_request`, `merge_group`                               |
 | [`vuln-scan.yml`](.github/workflows/vuln-scan.yml)                 | The [dependency audit](#dependency-audit), `npm audit signatures` and a provenance check of every published version, with an issue on a scheduled failure | daily schedule, `workflow_dispatch`                         |
@@ -205,7 +205,7 @@ jobs:
 | npm trusted publisher             | `release-npm.yml`                                 | The repository, workflow `release.yml`, environment `release`, allowed to stage publishes only, or also to run `npm publish` when the caller sets `publish-mode: direct` |
 | Environment `contract-tests`      | `contract-tests.yml`                              | Limited to the default branch; secret `ACTUALYZE_API_KEY`, which the caller passes, and variable `ACTUALYZE_BASE_URL`                                                    |
 | `.github/provenance-baseline.txt` | `vuln-scan.yml`                                   | Every published version that has no provenance, with the reason                                                                                                          |
-| `.github/audit-exceptions.txt`    | `node-ci.yml`, `vuln-scan.yml`, `release-npm.yml` | Optional. Approved exceptions to the dependency audit, described in [Audit exceptions](#audit-exceptions)                                                                |
+| `.github/audit-exceptions.txt`    | `release-npm.yml`, `vuln-scan.yml`, `node-ci.yml` | Optional. Approved exceptions to the dependency audit, described in [Audit exceptions](#audit-exceptions)                                                                |
 
 ## How a release runs
 
@@ -250,55 +250,52 @@ described in [Verifying a release](#verifying-a-release).
 
 ## Dependency audit
 
-The `dependency audit` job in `node-ci.yml`, the scan in `vuln-scan.yml`
-and the build job in `release-npm.yml` run
-[`tools/check-audit.mjs`](tools/check-audit.mjs) against the calling
-repository's package. It runs `npm audit` over the full dependency tree,
-development and optional dependencies included, and fails on any advisory
-of moderate or higher severity that the calling repository has no
-exception for. It also fails when npm cannot produce a complete report,
-for example when the registry is unreachable, so an outage never passes as
-a clean audit.
+[`tools/check-audit.mjs`](tools/check-audit.mjs) runs `npm audit` over
+the calling repository's full dependency tree, development and optional
+dependencies included. It reports every advisory of moderate or higher
+severity that the repository has no exception for. It also reports when
+npm cannot produce a complete report, for example when the registry is
+unreachable. Each workflow decides what a finding stops.
 
-In a caller the check is named after the calling job, such as
-`ci / dependency audit`. The same audit runs locally from a package's
-repository root.
+| Where                                 | A finding or an audit that cannot run                                                                         |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `node-ci.yml`, `dependency audit` job | Shows as a warning annotation and in the job summary. The job never fails, so pull requests are never blocked |
+| `release-npm.yml`, build job          | Fails the build, so nothing is published                                                                      |
+| `vuln-scan.yml`, daily                | Fails the scan. A scheduled run then opens or updates the `vuln-scan` issue                                   |
+
+The `dependency audit` check always passes, so a ruleset gains nothing by
+requiring it. Pull requests that add a vulnerable dependency are still
+stopped by `dependency-review.yml`, which checks only the dependencies a
+pull request changes. The audit covers the whole tree, so an advisory
+published against a dependency that has not changed appears on every pull
+request until it is fixed or excepted.
+
+The same audit runs locally from a package's repository root.
 
 ```bash
-node <oss-workflows checkout>/tools/check-audit.mjs [--root <repository-root>] [--fail-on-stale] [<directory>...]
+node <oss-workflows checkout>/tools/check-audit.mjs [--root <repository-root>] [--warn-only] [<directory>]
 ```
 
 ### Audit exceptions
 
-A calling repository lists approved exceptions in
-`.github/audit-exceptions.txt`, one per line. Lines that start with `#`
-are comments.
+An advisory that has no fix yet, or that the policy allows to wait, can be
+excepted so it does not stop a release or the daily scan. A calling
+repository lists approved exceptions in `.github/audit-exceptions.txt`, one
+per line. Lines that start with `#` are comments.
 
 ```text
-# <GHSA-ID> <expires YYYY-MM-DD> <directory or *> <reason>
-GHSA-3g3m-2fjr-6pw4 2027-02-15 . Reassessed as low because glob's AbortSignal option is never used here (Dependabot alert #31)
+# <GHSA-ID> <expires YYYY-MM-DD> <reason>
+GHSA-3g3m-2fjr-6pw4 2027-02-15 Reassessed as low because glob's AbortSignal option is never used here (Dependabot alert #31)
 ```
 
 - The GHSA ID is the one at the end of the advisory URL that `npm audit`
   prints.
-- A line counts through its expiry date. An expired line fails every
-  audit. So does a line that expires more than 90 days after the day of
-  the run, which brings every exception back for review within 90 days.
-- The directory is the package directory relative to the repository root,
-  the value the caller passes as `working-directory` (`.` for the root).
-  `*` applies to every directory the run audits.
-- A malformed or duplicated line fails every audit.
+- A line counts through its expiry date. An expired line fails the release
+  build and the daily scan. So does a malformed line, or one that expires
+  more than 90 days after the day of the run, which brings every exception
+  back for review within 90 days.
 - The audit prints each excepted advisory as a notice with a link to the
   repository's Dependabot alerts for it.
-- A line whose advisory the audit of its directory no longer reports is
-  stale. CI and the release build print a warning, so the pull request
-  that fixes the advisory still passes. The scheduled `vuln-scan.yml` run
-  fails on a stale line, which opens or updates the `vuln-scan` issue
-  until the line is removed.
-- A `*` line is stale only when none of the directories audited by one
-  run of the tool reports its advisory. Each workflow run audits one
-  directory, so the workflows never report a `*` line as stale. Scope a
-  line to its directory to have the scheduled scan catch it.
 - The file and `.github` must not be symbolic links, because the review
   rule below protects the path.
 
@@ -355,10 +352,12 @@ The CI workflow ([`ci.yml`](.github/workflows/ci.yml)) calls `node-ci.yml`
 against the fixture package in [`fixtures/npm-package`](fixtures/npm-package),
 so its workflow-lint job runs actionlint and zizmor over every workflow in
 this repository. It also calls `dependency-review.yml` on pull requests.
-Its `tools` job audits the dependencies of [`tools/`](tools), which every
-npm release build installs and runs, and runs the unit tests there.
+Its `tools` job runs the unit tests in [`tools/`](tools) and audits the
+dependencies there, which every npm release build installs and runs. That
+audit reports findings as warnings.
 [`scheduled-vuln-scan.yml`](.github/workflows/scheduled-vuln-scan.yml)
-calls `vuln-scan.yml` daily for `tools` and for the fixture package.
+calls `vuln-scan.yml` daily for `tools` and for the fixture package, so a
+finding in either opens the `vuln-scan` issue.
 
 `license-checker-rseidelsohn` depends on npm's own libraries, which ask
 for versions of `glob`, `minimatch`, `tar` and `undici` with open
@@ -370,7 +369,7 @@ Run the same checks locally:
 ```bash
 actionlint
 zizmor .
-(cd tools && npm ci --ignore-scripts && node check-audit.mjs --root .. tools && npm test)
+(cd tools && npm ci --ignore-scripts && node check-audit.mjs --root .. tools; npm test)
 (cd fixtures/npm-package && npm ci && npm run check && npm audit signatures)
 ```
 
