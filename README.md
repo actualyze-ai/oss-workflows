@@ -472,17 +472,20 @@ either opens the `vuln-scan` issue.
 
 [`license-checker-rseidelsohn`](https://github.com/RSeidelsohn/license-checker-rseidelsohn)
 5.0.1 pins `@npmcli/arborist` 9.6.0, and npm's libraries under it ask for
-versions of four packages with open advisories. The `overrides` in
-`tools/package.json` raise each one to the lowest major version that has
-every fix. Remove an override once every package that asks for it accepts a
-fixed version.
+versions of four packages with published advisories. The `overrides` in
+`tools/package.json` move each one to a major version that has fixed
+releases, with the floor at the first release that fixes every advisory
+the project has published. Some of those advisories are not in the GitHub
+Advisory Database yet, so `npm audit` does not report them. Remove an
+override once the ranges that every package asks for exclude the affected
+versions.
 
-| Override               | Asked for                              | Why this range                                                                                                                                                                                     |
-| ---------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `glob` `^14.0.7`       | `^13` by `cacache` and two others      | No 13.x release fixes every advisory. 14.0.6 is the first that does                                                                                                                                |
-| `minimatch` `^11.0.10` | `^10` by `@npmcli/arborist` and others | No 10.x release fixes every advisory                                                                                                                                                               |
-| `tar` `^8.0.4`         | `^7` by `node-gyp` and `pacote`        | Every 7.x release is affected                                                                                                                                                                      |
-| `undici` `^6.29.2`     | `^6.25.0` by `node-gyp` 12             | 6.29.2 is the newest security release on the 6.x line, which `node-gyp` 12 accepts. 7.x and 8.x are newer, but `node-gyp` only asks for 8.x from version 13, which `@npmcli/arborist` 10 brings in |
+| Override               | Asked for                              | Why this range                                                                                                                                                                                                                   |
+| ---------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `glob` `^14.0.8`       | `^13` by `cacache` and two others      | No 13.x release fixes every advisory. 14.0.8 fixes [GHSA-hp5p-9wvv-f553](https://github.com/isaacs/node-glob/security/advisories/GHSA-hp5p-9wvv-f553), an incomplete fix in 14.0.6 and 14.0.7                                    |
+| `minimatch` `^11.0.11` | `^10` by `@npmcli/arborist` and others | No 10.x release fixes every advisory. 11.0.11 fixes [GHSA-2mvf-44v5-7m6v](https://github.com/isaacs/minimatch/security/advisories/GHSA-2mvf-44v5-7m6v)                                                                           |
+| `tar` `^8.1.5`         | `^7` by `node-gyp` and `pacote`        | Every 7.x release is affected. 8.1.5 fixes [GHSA-qxp6-2fh7-hvwj](https://github.com/isaacs/node-tar/security/advisories/GHSA-qxp6-2fh7-hvwj), which affects 8.0.0 through 8.1.4                                                  |
+| `undici` `^6.29.2`     | `^6.25.0` by `node-gyp` 12             | [6.29.2](https://github.com/nodejs/undici/releases/tag/v6.29.2) fixes four advisories in 6.29.1 and stays on the 6.x line that `node-gyp` 12 accepts. `node-gyp` asks for 8.x from 13.0.1, which `@npmcli/arborist` 10 brings in |
 
 Run the same checks locally:
 
