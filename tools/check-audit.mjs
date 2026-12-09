@@ -414,19 +414,19 @@ export function readExceptions(root) {
     // check reads the opened file, so nothing can swap the file between the
     // check and the read. O_NONBLOCK keeps a FIFO from blocking the open
     // before the type check rejects it. A platform without O_NOFOLLOW
-    // cannot refuse a link, so an existing file is an error there.
+    // cannot refuse a link, so any entry at the path, a dangling link
+    // included, is an error there and is never read.
+    const file = join(root, EXCEPTIONS_FILE);
+    if (constants.O_NOFOLLOW === undefined) {
+      if (!lstatSync(file, { throwIfNoEntry: false })) return "";
+      throw new AuditToolError(`${EXCEPTIONS_FILE} cannot be read safely on a platform without O_NOFOLLOW`);
+    }
     try {
-      descriptor = openSync(
-        join(root, EXCEPTIONS_FILE),
-        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
-      );
+      descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
     } catch (error) {
       if (error.code === "ENOENT") return "";
       if (error.code === "ELOOP") throw new AuditToolError(`${EXCEPTIONS_FILE} is a symbolic link`);
       throw error;
-    }
-    if (constants.O_NOFOLLOW === undefined) {
-      throw new AuditToolError(`${EXCEPTIONS_FILE} cannot be read safely on a platform without O_NOFOLLOW`);
     }
     if (!fstatSync(descriptor).isFile()) throw new AuditToolError(`${EXCEPTIONS_FILE} is not a regular file`);
     return readFileSync(descriptor, "utf8");
