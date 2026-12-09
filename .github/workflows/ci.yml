@@ -62,12 +62,6 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # Every npm release build installs and runs these dependencies. The
-      # audit reports findings without failing the job;
-      # scheduled-vuln-scan.yml opens an issue for them.
-      - name: Audit the tools' dependency tree
-        run: node check-audit.mjs --warn-only --root .. tools
-
       - name: Unit tests
         run: npm test
 

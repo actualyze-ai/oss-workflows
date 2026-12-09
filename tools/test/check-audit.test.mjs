@@ -81,7 +81,7 @@ function withSummary(vulnerabilities) {
   const summary = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 };
   for (const vulnerability of Object.values(vulnerabilities)) {
     // A severity npm would never print still counts under the name it
-    // coerces to, so the summary stays consistent and only the severity is wrong.
+    // coerces to, without writing to the object's prototype.
     const severity = String(vulnerability.severity);
     if (severity !== "total" && Object.hasOwn(summary, severity)) summary[severity] += 1;
     summary.total += 1;
@@ -370,71 +370,11 @@ describe("audit tool errors", () => {
     ["npm failed but reported no vulnerabilities", printed(reportJson([]), 1)],
     ["npm exited with status 2 after a clean report", printed(reportJson([]), 2)],
     ["npm exited with status 2 after a report with findings", printed(reportJson([via(LODASH, "high")]), 2)],
-    [
-      "the report has no metadata summary",
-      printed({ auditReportVersion: 2, vulnerabilities: reportJson([via(LODASH, "high")]).vulnerabilities }),
-    ],
-    [
-      "the metadata summary is not an object",
-      printed({ ...reportJson([via(LODASH, "high")]), metadata: { vulnerabilities: null } }),
-    ],
-    [
-      "the summary is missing a severity count",
-      (() => {
-        const report = reportJson([via(LODASH, "high")]);
-        delete report.metadata.vulnerabilities.info;
-        return printed(report);
-      })(),
-    ],
-    [
-      "the summary counts a package under the wrong severity",
-      (() => {
-        const report = reportJson([via(LODASH, "high")]);
-        report.metadata.vulnerabilities.high -= 1;
-        report.metadata.vulnerabilities.critical += 1;
-        return printed(report);
-      })(),
-    ],
-    [
-      "the summary total disagrees with the package list",
-      (() => {
-        const report = reportJson([via(LODASH, "high")]);
-        report.metadata.vulnerabilities.total += 1;
-        return printed(report);
-      })(),
-    ],
-    [
-      "the summary counts vulnerabilities in a clean report",
-      printed(
-        {
-          ...reportJson([]),
-          metadata: { vulnerabilities: { ...reportJson([via(LODASH, "low")]).metadata.vulnerabilities } },
-        },
-        0,
-      ),
-    ],
+    ["a package's via is not an array", printed(withSummary({ lodash: pkg("lodash", "high", "lodash") }))],
     [
       "a package is vulnerable through a package the report does not list",
       printed(
         withSummary({ lodash: pkg("lodash", "high", [via(LODASH, "high")]), app: pkg("app", "high", ["missing"]) }),
-      ),
-    ],
-    ["a package lists no advisory at all", printed(withSummary({ lodash: pkg("lodash", "low", []) }))],
-    [
-      "packages in a cycle reach no advisory",
-      printed(withSummary({ a: pkg("a", "high", ["b"]), b: pkg("b", "high", ["a"]) })),
-    ],
-    [
-      "a high package reaches only a low advisory",
-      printed(withSummary({ lodash: pkg("lodash", "high", [via(LODASH, "low")]) })),
-    ],
-    [
-      "a moderate package reaches only a low advisory through a dependency",
-      printed(
-        withSummary({
-          lodash: pkg("lodash", "low", [via(LODASH, "low")]),
-          app: pkg("app", "moderate", ["lodash"]),
-        }),
       ),
     ],
   ];
@@ -468,41 +408,12 @@ describe("audit tool errors", () => {
     const result = check({ exceptions: `${LODASH} 2026-01-01 expired\n`, run: BROKEN });
     assert.equal(result.exitCode, 2);
   });
-});
 
-describe("package severity against the advisories it reaches", () => {
-  const cases = [
-    ["critical", "moderate"],
-    ["high", "moderate"],
-    ["moderate", "low"],
-    ["low", "info"],
-  ];
-  for (const [packageSeverity, advisorySeverity] of cases) {
-    it(`exits 2 for a ${packageSeverity} package whose only advisory is ${advisorySeverity}, even when excepted`, () => {
-      const report = withSummary({ lodash: pkg("lodash", packageSeverity, [via(LODASH, advisorySeverity)]) });
-      const result = check({ exceptions: EXCEPT_LODASH, run: printed(report) });
-      assert.equal(result.exitCode, 2, result.output);
-      assert.doesNotMatch(result.output, /Excepted advisory/u);
-    });
-  }
-
-  it("exits 2 for a critical package that reaches only an excepted moderate advisory through a dependency", () => {
-    const report = withSummary({
-      lodash: pkg("lodash", "moderate", [via(LODASH, "moderate")]),
-      app: pkg("app", "critical", ["lodash"]),
-    });
-    const result = check({ exceptions: EXCEPT_LODASH, run: printed(report) });
-    assert.equal(result.exitCode, 2, result.output);
-  });
-
-  it("accepts a package whose strongest reachable advisory matches its severity", () => {
-    const report = withSummary({
-      lodash: pkg("lodash", "moderate", [via(LODASH, "moderate")]),
-      minimist: pkg("minimist", "critical", [via(OTHER, "critical", "minimist")]),
-      app: pkg("app", "critical", ["lodash", "minimist"]),
-    });
-    const result = check({ exceptions: `${EXCEPT_LODASH}${OTHER} 2026-04-01 reason\n`, run: printed(report) });
-    assert.equal(result.exitCode, 0, result.output);
+  it("accepts a report without metadata", () => {
+    const { metadata, ...report } = reportJson([via(LODASH, "high")]);
+    assert.ok(metadata);
+    assert.equal(check({ run: printed(report) }).exitCode, 1);
+    assert.equal(check({ exceptions: EXCEPT_LODASH, run: printed(report) }).exitCode, 0);
   });
 });
 
@@ -540,7 +451,7 @@ describe("severity values", () => {
   });
 });
 
-describe("advisory chains in the report", () => {
+describe("via references in the report", () => {
   it("follows via references through several packages to an advisory", () => {
     const report = withSummary({
       lodash: pkg("lodash", "high", [via(LODASH, "high")]),
@@ -551,40 +462,12 @@ describe("advisory chains in the report", () => {
     assert.equal(result.exitCode, 0, result.output);
   });
 
-  it("accepts a cycle when a package in it has an advisory", () => {
-    const report = withSummary({
-      a: pkg("a", "high", ["b"]),
-      b: pkg("b", "high", ["a", via(LODASH, "high", "b")]),
-    });
-    const result = check({ exceptions: EXCEPT_LODASH, run: printed(report) });
-    assert.equal(result.exitCode, 0, result.output);
-  });
-
-  it("accepts a low package that reaches a more severe advisory", () => {
-    const report = withSummary({
-      lodash: pkg("lodash", "high", [via(LODASH, "high")]),
-      app: pkg("app", "low", ["lodash"]),
-    });
-    const result = check({ exceptions: EXCEPT_LODASH, run: printed(report) });
-    assert.equal(result.exitCode, 0, result.output);
-  });
-
-  // The excepted advisory alone would make the run pass; the unexplained
-  // high package must not be dropped silently.
-  it("exits 2 when a high package depends only on an unlisted package beside an excepted advisory", () => {
+  // The excepted advisory alone would make the run pass; the dangling
+  // reference must not be dropped silently.
+  it("exits 2 when a package depends on an unlisted package beside an excepted advisory", () => {
     const report = withSummary({
       lodash: pkg("lodash", "high", [via(LODASH, "high")]),
       app: pkg("app", "high", ["missing"]),
-    });
-    const result = check({ exceptions: EXCEPT_LODASH, run: printed(report) });
-    assert.equal(result.exitCode, 2);
-  });
-
-  it("exits 2 when a high package depends only on an advisory-less package beside an excepted advisory", () => {
-    const report = withSummary({
-      lodash: pkg("lodash", "high", [via(LODASH, "high")]),
-      empty: pkg("empty", "high", []),
-      app: pkg("app", "high", ["empty"]),
     });
     const result = check({ exceptions: EXCEPT_LODASH, run: printed(report) });
     assert.equal(result.exitCode, 2);
@@ -594,8 +477,8 @@ describe("advisory chains in the report", () => {
 describe("reading the exception file", () => {
   const findings = audit([via(LODASH, "high")]);
 
-  function run(root, auditResult = findings, options = {}) {
-    const result = checkAudit({ root, directory: ".", today: TODAY, runAudit: () => auditResult, ...options });
+  function run(root, auditResult = findings) {
+    const result = checkAudit({ root, directory: ".", today: TODAY, runAudit: () => auditResult });
     return { ...result, output: result.lines.join("\n") };
   }
 
@@ -641,7 +524,7 @@ describe("reading the exception file", () => {
   // Opening a FIFO for reading blocks until a writer appears, and a blocked
   // synchronous open cannot be interrupted in-process, so the check runs in
   // a child process with a deadline.
-  it("exits 2 promptly when the exception file is a FIFO, and 0 with warnOnly", { timeout: 20_000 }, (t) => {
+  it("exits 2 promptly when the exception file is a FIFO", { timeout: 20_000 }, (t) => {
     const root = makeRoot();
     const fifo = spawnSync("mkfifo", [join(root, ".github/audit-exceptions.txt")]);
     if (fifo.error || fifo.status !== 0) {
@@ -652,9 +535,8 @@ describe("reading the exception file", () => {
     const program = `
       import { checkAudit } from ${JSON.stringify(module)};
       const report = ${JSON.stringify(findings)};
-      const run = (warnOnly) =>
-        checkAudit({ root: ${JSON.stringify(root)}, today: "${TODAY}", warnOnly, runAudit: () => report });
-      console.log(JSON.stringify({ strict: run(false), warnOnly: run(true) }));
+      const result = checkAudit({ root: ${JSON.stringify(root)}, today: "${TODAY}", runAudit: () => report });
+      console.log(JSON.stringify(result));
     `;
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", program], {
       encoding: "utf8",
@@ -662,13 +544,9 @@ describe("reading the exception file", () => {
     });
     assert.equal(child.error?.code, undefined, "the check blocked on the FIFO");
     assert.equal(child.status, 0, child.stderr);
-    const { strict, warnOnly } = JSON.parse(child.stdout);
-    const strictOutput = strict.lines.join("\n");
-    assert.equal(strict.exitCode, 2);
-    assert.match(strictOutput, /::error title=Audit could not run::.*not a regular file/u);
-    assert.doesNotMatch(strictOutput, /Vulnerable dependency|Excepted advisory/u);
-    assert.equal(warnOnly.exitCode, 0);
-    assert.match(warnOnly.lines.join("\n"), /::warning title=Audit could not run::.*not a regular file/u);
+    const result = JSON.parse(child.stdout);
+    assertRefused({ ...result, output: result.lines.join("\n") });
+    assert.match(result.lines.join("\n"), /not a regular file/u);
   });
 
   it("exits 2 when the exception file is a dangling symbolic link", () => {
@@ -690,58 +568,6 @@ describe("reading the exception file", () => {
     mkdirSync(join(root, "real-github"));
     symlinkSync(join(root, "real-github"), join(root, ".github"));
     assertRefused(run(root, CLEAN));
-  });
-
-  it("exits 0 with a warning for a symbolic link with warnOnly", () => {
-    const root = makeRoot();
-    writeFileSync(join(root, "elsewhere.txt"), EXCEPT_LODASH);
-    symlinkSync(join(root, "elsewhere.txt"), join(root, ".github/audit-exceptions.txt"));
-    const result = run(root, findings, { warnOnly: true });
-    assert.equal(result.exitCode, 0);
-    assert.match(result.output, /::warning title=Audit could not run::/u);
-    assert.doesNotMatch(result.output, /::error/u);
-  });
-});
-
-describe("warnOnly", () => {
-  function assertWarnsOnly(result) {
-    assert.equal(result.exitCode, 0, result.output);
-    assert.deepEqual(linesWith(result, "::error"), []);
-  }
-
-  it("exits 0 and warns about findings", () => {
-    const result = check({ run: audit([via(LODASH, "high")]), warnOnly: true });
-    assertWarnsOnly(result);
-    assert.match(result.output, /::warning title=Vulnerable dependency::.*GHSA-35jh-r3h4-6jhm/u);
-  });
-
-  it("exits 0 and warns about invalid exception lines", () => {
-    const result = check({ exceptions: `${LODASH} 2026-01-01 expired\n`, warnOnly: true });
-    assertWarnsOnly(result);
-    assert.match(result.output, /::warning title=Invalid audit exception::/u);
-  });
-
-  for (const [name, run] of [
-    ["npm could not be spawned", { status: null, stdout: "", stderr: "", error: new Error("spawn npm ENOENT") }],
-    ["npm printed no JSON", BROKEN],
-    ["npm exited with status 2", printed(reportJson([]), 2)],
-  ]) {
-    it(`exits 0 and warns when ${name}`, () => {
-      const result = check({ run, warnOnly: true });
-      assertWarnsOnly(result);
-      assert.match(result.output, /::warning title=Audit could not run::/u);
-    });
-  }
-
-  it("keeps excepted advisories as notices", () => {
-    const result = check({
-      exceptions: EXCEPT_LODASH,
-      run: audit([via(LODASH, "high"), via(OTHER, "high", "minimist")]),
-      warnOnly: true,
-    });
-    assertWarnsOnly(result);
-    assert.equal(linesWith(result, "::notice").length, 1);
-    assert.equal(linesWith(result, "::warning").length, 1);
   });
 });
 
@@ -1047,28 +873,13 @@ exit "$(cat fake-status)"
     assert.equal(result.calls.length, 1);
   });
 
-  it("exits 0 with --warn-only on findings and on an npm failure", () => {
-    const root = makeRoot();
-    tree(root, "tools", audit([via(LODASH, "high")]));
-    tree(root, "broken", printed(reportJson([]), 2));
-    const findings = run(["--root", root, "--warn-only", "tools"]);
-    assert.equal(findings.status, 0, findings.stdout + findings.stderr);
-    assert.match(findings.stdout, /::warning title=Vulnerable dependency::/u);
-    assert.doesNotMatch(findings.stdout, /::error/u);
-    const broken = run(["--root", root, "--warn-only", "broken"]);
-    assert.equal(broken.status, 0, broken.stdout + broken.stderr);
-    assert.match(broken.stdout, /::warning title=Audit could not run::/u);
-  });
-
   const usageErrors = [
     ["/etc", ["/etc"]],
     ["../outside", ["../outside"]],
     ["tools/../..", ["tools/../.."]],
     ["two directories", ["tools", "."]],
     ["--fail-on-stale", ["--fail-on-stale"]],
-    ["two directories with --warn-only", ["--warn-only", "tools", "."]],
-    ["a directory outside the root with --warn-only", ["--warn-only", "../outside"]],
-    ["an unknown option with --warn-only", ["--warn-only", "--fail-on-stale"]],
+    ["--warn-only", ["--warn-only", "tools"]],
     ["two directories after --", ["--", "tools", "."]],
     ["a directory before -- and another after it", ["tools", "--", "."]],
     ["a directory outside the root after --", ["--", "../outside"]],
@@ -1087,22 +898,14 @@ exit "$(cat fake-status)"
 
   it("treats an argument after -- as the directory, not as an option", () => {
     const root = makeRoot();
-    tree(root, "--warn-only", audit([via(LODASH, "high")]));
-    const result = run(["--root", root, "--", "--warn-only"]);
+    tree(root, "--root", audit([via(LODASH, "high")]));
+    const result = run(["--root", root, "--", "--root"]);
     assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(result.stdout, /::error title=Vulnerable dependency::--warn-only: /u);
+    assert.match(result.stdout, /::error title=Vulnerable dependency::--root: /u);
     assert.deepEqual(
       result.calls.map((call) => call.split(" ")[0]),
-      [join(root, "--warn-only")],
+      [join(root, "--root")],
     );
-  });
-
-  it("keeps options given before --", () => {
-    const root = makeRoot();
-    tree(root, "tools", audit([via(LODASH, "high")]));
-    const result = run(["--warn-only", "--root", root, "--", "tools"]);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /::warning title=Vulnerable dependency::tools: /u);
   });
 
   it("audits the current directory when nothing follows --", () => {

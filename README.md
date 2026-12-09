@@ -11,7 +11,7 @@ moves its pin, which Dependabot proposes as a pull request.
 
 | Workflow                                                           | Runs                                                                                                                                                      | Caller triggers                                             |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| [`node-ci.yml`](.github/workflows/node-ci.yml)                     | `npm ci`, the check script, `npm audit signatures`, the [dependency audit](#dependency-audit) as warnings, actionlint, zizmor                             | `pull_request`, `merge_group`, `push` to `main`             |
+| [`node-ci.yml`](.github/workflows/node-ci.yml)                     | `npm ci`, the check script, `npm audit signatures`, actionlint, zizmor                                                                                    | `pull_request`, `merge_group`, `push` to `main`             |
 | [`codeql.yml`](.github/workflows/codeql.yml)                       | CodeQL advanced setup with `build-mode: none`                                                                                                             | `pull_request`, `merge_group`, `push`, weekly schedule      |
 | [`dependency-review.yml`](.github/workflows/dependency-review.yml) | Blocks new vulnerable, denied, or disallowed-license dependencies                                                                                         | `pull_request`, `merge_group`                               |
 | [`vuln-scan.yml`](.github/workflows/vuln-scan.yml)                 | The [dependency audit](#dependency-audit), `npm audit signatures` and a provenance check of every published version, with an issue on a scheduled failure | daily schedule, `workflow_dispatch`                         |
@@ -56,30 +56,30 @@ it is passed by name (see [Contract tests](#contract-tests)).
 
 ### Inputs
 
-| Workflow                | Input                         | Default                                  | Description                                                                                                     |
-| ----------------------- | ----------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `node-ci.yml`           | `node-versions`               | `'["24"]'`                               | JSON array of Node.js versions; the check job runs once per version, and the dependency audit runs on the first |
-|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                                                        |
-|                         | `check-script`                | `check`                                  | npm script that builds, typechecks, lints, and tests                                                            |
-| `codeql.yml`            | `languages`                   | `'["actions", "javascript-typescript"]'` | JSON array of CodeQL languages that analyze without a build                                                     |
-|                         | `queries`                     | `security-extended`                      | Query suite run in addition to the defaults                                                                     |
-| `dependency-review.yml` | `additional-licenses`         | empty                                    | Comma-separated SPDX identifiers permitted on top of `allowed-licenses.txt`                                     |
-|                         | `allow-dependencies-licenses` | empty                                    | Comma-separated package URLs, such as `pkg:npm/name`, exempt from the license check                             |
-| `vuln-scan.yml`         | `node-version`                | `24`                                     | Node.js version                                                                                                 |
-|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                                                        |
-|                         | `provenance-baseline`         | `.github/provenance-baseline.txt`        | Published versions without provenance, one `<version> <reason>` per line                                        |
-| `release-npm.yml`       | `node-version`                | `24`                                     | Node.js version for the build job                                                                               |
-|                         | `additional-licenses`         | empty                                    | Comma-separated SPDX identifiers permitted on top of `allowed-licenses.txt`                                     |
-|                         | `publish-mode`                | `staged`                                 | `staged` or `direct`; see [How a release runs](#how-a-release-runs)                                             |
-| `finalize-release.yml`  | `tag`                         | required                                 | Release tag, such as `v1.2.3`                                                                                   |
-|                         | `release-workflow`            | `release.yml`                            | File name of the caller's workflow that calls `release-npm.yml`                                                 |
-| `compat-node.yml`       | `host-packages`               | required                                 | Space-separated npm names of the host packages                                                                  |
-|                         | `node-version`                | `24`                                     | Node.js version                                                                                                 |
-|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                                                        |
-|                         | `test-script`                 | `check`                                  | npm script run against each host channel                                                                        |
-| `contract-tests.yml`    | `node-version`                | `24`                                     | Node.js version                                                                                                 |
-|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                                                        |
-|                         | `test-script`                 | `test:contract`                          | npm script that runs the contract tests                                                                         |
+| Workflow                | Input                         | Default                                  | Description                                                                         |
+| ----------------------- | ----------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------- |
+| `node-ci.yml`           | `node-versions`               | `'["24"]'`                               | JSON array of Node.js versions; the check job runs once per version                 |
+|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                            |
+|                         | `check-script`                | `check`                                  | npm script that builds, typechecks, lints, and tests                                |
+| `codeql.yml`            | `languages`                   | `'["actions", "javascript-typescript"]'` | JSON array of CodeQL languages that analyze without a build                         |
+|                         | `queries`                     | `security-extended`                      | Query suite run in addition to the defaults                                         |
+| `dependency-review.yml` | `additional-licenses`         | empty                                    | Comma-separated SPDX identifiers permitted on top of `allowed-licenses.txt`         |
+|                         | `allow-dependencies-licenses` | empty                                    | Comma-separated package URLs, such as `pkg:npm/name`, exempt from the license check |
+| `vuln-scan.yml`         | `node-version`                | `24`                                     | Node.js version                                                                     |
+|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                            |
+|                         | `provenance-baseline`         | `.github/provenance-baseline.txt`        | Published versions without provenance, one `<version> <reason>` per line            |
+| `release-npm.yml`       | `node-version`                | `24`                                     | Node.js version for the build job                                                   |
+|                         | `additional-licenses`         | empty                                    | Comma-separated SPDX identifiers permitted on top of `allowed-licenses.txt`         |
+|                         | `publish-mode`                | `staged`                                 | `staged` or `direct`; see [How a release runs](#how-a-release-runs)                 |
+| `finalize-release.yml`  | `tag`                         | required                                 | Release tag, such as `v1.2.3`                                                       |
+|                         | `release-workflow`            | `release.yml`                            | File name of the caller's workflow that calls `release-npm.yml`                     |
+| `compat-node.yml`       | `host-packages`               | required                                 | Space-separated npm names of the host packages                                      |
+|                         | `node-version`                | `24`                                     | Node.js version                                                                     |
+|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                            |
+|                         | `test-script`                 | `check`                                  | npm script run against each host channel                                            |
+| `contract-tests.yml`    | `node-version`                | `24`                                     | Node.js version                                                                     |
+|                         | `working-directory`           | `.`                                      | Directory holding `package.json` and `package-lock.json`                            |
+|                         | `test-script`                 | `test:contract`                          | npm script that runs the contract tests                                             |
 
 A repository that needs a license outside `allowed-licenses.txt` passes it
 in `additional-licenses` to both `dependency-review.yml` and
@@ -306,13 +306,14 @@ jobs:
 
 ### What a calling repository needs
 
-| Setting                           | Needed by                                         | Configuration                                                                                                                                                            |
-| --------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Environment `release`             | `release-npm.yml`                                 | Required reviewers from `oss-release-approvers`, self-review prevented, no admin bypass, deployments limited to `v*` tags                                                |
-| npm trusted publisher             | `release-npm.yml`                                 | The repository, workflow `release.yml`, environment `release`, allowed to stage publishes only, or also to run `npm publish` when the caller sets `publish-mode: direct` |
-| Environment `contract-tests`      | `contract-tests.yml`                              | Limited to the default branch; secret `ACTUALYZE_API_KEY`, which the caller passes, and variable `ACTUALYZE_BASE_URL`                                                    |
-| `.github/provenance-baseline.txt` | `vuln-scan.yml`                                   | Every published version that has no provenance, with the reason                                                                                                          |
-| `.github/audit-exceptions.txt`    | `release-npm.yml`, `vuln-scan.yml`, `node-ci.yml` | Optional. Approved exceptions to the dependency audit, described in [Audit exceptions](#audit-exceptions)                                                                |
+| Setting                                           | Needed by                          | Configuration                                                                                                                                                                                                                             |
+| ------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Environment `release`                             | `release-npm.yml`                  | Required reviewers from `oss-release-approvers`, self-review prevented, no admin bypass, deployments limited to `v*` tags                                                                                                                 |
+| npm trusted publisher                             | `release-npm.yml`                  | The repository, workflow `release.yml`, environment `release`, allowed to stage publishes only, or also to run `npm publish` when the caller sets `publish-mode: direct`                                                                  |
+| Environment `contract-tests`                      | `contract-tests.yml`               | Limited to the default branch; secret `ACTUALYZE_API_KEY`, which the caller passes, and variable `ACTUALYZE_BASE_URL`                                                                                                                     |
+| `.github/provenance-baseline.txt`                 | `vuln-scan.yml`                    | Every published version that has no provenance, with the reason                                                                                                                                                                           |
+| Dependabot alerts and Dependabot security updates | `release-npm.yml`, `vuln-scan.yml` | Both enabled in the repository's security settings. They report and fix an advisory in a dependency between releases. Without them, the first sign of it is a failed release or daily scan from the [dependency audit](#dependency-audit) |
+| `.github/audit-exceptions.txt`                    | `release-npm.yml`, `vuln-scan.yml` | Optional. Approved exceptions to the dependency audit, described in [Audit exceptions](#audit-exceptions)                                                                                                                                 |
 
 ## How a release runs
 
@@ -362,26 +363,26 @@ the calling repository's full dependency tree, development and optional
 dependencies included. It reports every advisory of moderate or higher
 severity that the repository has no exception for. It also reports when
 npm cannot produce a complete report, for example when the registry is
-unreachable. Each workflow decides what a finding stops.
+unreachable.
 
-| Where                                 | A finding or an audit that cannot run                                                                         |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `node-ci.yml`, `dependency audit` job | Shows as a warning annotation and in the job summary. The job never fails, so pull requests are never blocked |
-| `release-npm.yml`, build job          | Fails the build, so nothing is published                                                                      |
-| `vuln-scan.yml`, daily                | Fails the scan. A scheduled run then opens or updates the `vuln-scan` issue                                   |
+| Where                        | A finding or an audit that cannot run                                       |
+| ---------------------------- | --------------------------------------------------------------------------- |
+| `release-npm.yml`, build job | Fails the build, so nothing is published                                    |
+| `vuln-scan.yml`, daily       | Fails the scan. A scheduled run then opens or updates the `vuln-scan` issue |
 
-The `dependency audit` check always passes, so a ruleset gains nothing by
-requiring it. A pull request that adds a dependency with a moderate or
-worse advisory is still stopped by `dependency-review.yml`, which checks
-only the dependencies a
-pull request changes. The audit covers the whole tree, so an advisory
-published against a dependency that has not changed appears on every pull
-request until it is fixed or excepted.
+Pull requests do not run the audit. `dependency-review.yml` blocks a pull
+request that adds a denied dependency or one with a moderate or worse
+advisory. An advisory published later against a dependency that no pull
+request changed shows up as a Dependabot alert. Dependabot security
+updates then open the pull request that fixes it. Security updates are the
+expected fix. The exception file is for advisories they cannot resolve,
+such as one with no fixed version yet or one whose fix needs a major
+upgrade of the package that depends on it.
 
 The same audit runs locally from a package's repository root.
 
 ```bash
-node <oss-workflows checkout>/tools/check-audit.mjs [--root <repository-root>] [--warn-only] [--] [<directory>]
+node <oss-workflows checkout>/tools/check-audit.mjs [--root <repository-root>] [--] [<directory>]
 ```
 
 ### Audit exceptions
@@ -459,13 +460,12 @@ npm view <package>@<version> dist.attestations --json
 The CI workflow ([`ci.yml`](.github/workflows/ci.yml)) calls `node-ci.yml`
 against the fixture package in [`fixtures/npm-package`](fixtures/npm-package),
 so its workflow-lint job runs actionlint and zizmor over every workflow in
-this repository. It also calls `dependency-review.yml` on pull requests.
-Its `tools` job runs the unit tests in [`tools/`](tools) and audits the
-dependencies there, which every npm release build installs and runs. That
-audit reports findings as warnings.
+this repository. It also calls `dependency-review.yml` on pull requests and
+runs the unit tests in [`tools/`](tools).
 [`scheduled-vuln-scan.yml`](.github/workflows/scheduled-vuln-scan.yml)
-calls `vuln-scan.yml` daily for `tools` and for the fixture package, so a
-finding in either opens the `vuln-scan` issue.
+calls `vuln-scan.yml` daily for `tools`, whose dependencies every npm
+release build installs and runs, and for the fixture package. A finding in
+either opens the `vuln-scan` issue.
 
 `license-checker-rseidelsohn` depends on npm's own libraries, which ask
 for versions of `glob`, `minimatch`, `tar` and `undici` with open
@@ -477,7 +477,7 @@ Run the same checks locally:
 ```bash
 actionlint
 zizmor .
-(cd tools && npm ci --ignore-scripts && node check-audit.mjs --warn-only --root .. tools && npm test)
+(cd tools && npm ci --ignore-scripts && npm test && node check-audit.mjs --root .. tools)
 (cd fixtures/npm-package && npm ci && npm run check && npm audit signatures)
 ```
 

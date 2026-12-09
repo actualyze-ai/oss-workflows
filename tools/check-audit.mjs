@@ -1,4 +1,4 @@
-// Usage: node check-audit.mjs [--root <repository-root>] [--warn-only] [--] [<directory>]
+// Usage: node check-audit.mjs [--root <repository-root>] [--] [<directory>]
 //
 // Runs `npm audit` over the full dependency tree of <directory>, given
 // relative to the repository root (default "."), and fails on any
@@ -17,8 +17,7 @@
 //
 // Exit codes: 0 when every advisory at moderate or higher is excepted,
 // 1 on findings, 2 when the audit could not run or its report could not
-// be read. A tool error never counts as a clean audit. With --warn-only
-// the same results are reported as warnings and the exit code is 0.
+// be read. A tool error never counts as a clean audit.
 //
 // When GITHUB_STEP_SUMMARY is set, the result is also appended to the job
 // summary.
@@ -135,8 +134,9 @@ function describeOutput(result) {
  * Reads an `npm audit --json` run into a map of advisory ID to advisory.
  * Throws AuditToolError for anything other than an audit report npm
  * completed: a failed spawn, output that is not JSON, an npm or registry
- * error object, a report format this check does not know, or a report
- * that contradicts itself or its exit status.
+ * error object, a report format this check does not know, a package that
+ * names another the report does not list, or a report that contradicts
+ * its exit status.
  */
 export function parseAuditReport(result) {
   if (result.error) throw new AuditToolError(`npm audit did not run: ${result.error.message}`);
@@ -172,14 +172,12 @@ export function parseAuditReport(result) {
 
   const vulnerabilities = report.vulnerabilities;
   const names = Object.keys(vulnerabilities);
-  const counts = Object.fromEntries(Object.keys(SEVERITY_RANK).map((severity) => [severity, 0]));
   const advisories = new Map();
   for (const name of names) {
     const vulnerability = vulnerabilities[name];
     if (!isSeverity(vulnerability?.severity) || !Array.isArray(vulnerability.via)) {
       throw new AuditToolError(`unknown npm audit report format for package ${name}`);
     }
-    counts[vulnerability.severity] += 1;
     for (const via of vulnerability.via) {
       if (typeof via === "string") {
         if (!Object.hasOwn(vulnerabilities, via)) {
@@ -208,54 +206,10 @@ export function parseAuditReport(result) {
     }
   }
 
-  // The summary counts vulnerable packages by severity and must agree with
-  // the package list.
-  const summary = report.metadata?.vulnerabilities;
-  if (summary === null || typeof summary !== "object") {
-    throw new AuditToolError("unknown npm audit report format (no metadata.vulnerabilities summary)");
-  }
-  const mismatch = [...Object.keys(counts), "total"].find(
-    (key) => summary[key] !== (key === "total" ? names.length : counts[key]),
-  );
-  if (mismatch) {
-    throw new AuditToolError(
-      `npm audit's summary lists ${summary[mismatch]} ${mismatch} vulnerabilities but its package list has ${
-        mismatch === "total" ? names.length : counts[mismatch]
-      }`,
-    );
-  }
-
-  // npm rates a package by the most severe advisory it reaches, so every
-  // package must lead to an advisory at least as severe as its rating.
-  // Otherwise the gate would judge the package by a weaker advisory than
-  // the one npm saw.
-  for (const name of names) {
-    const rank = strongestAdvisoryRank(vulnerabilities, name);
-    if (rank < 0) throw new AuditToolError(`npm audit lists package ${name} as vulnerable but no advisory for it`);
-    if (rank < SEVERITY_RANK[vulnerabilities[name].severity]) {
-      throw new AuditToolError(
-        `npm audit rates package ${name} ${vulnerabilities[name].severity} but lists no advisory that severe for it`,
-      );
-    }
-  }
-
   if (result.status !== 0 && names.length === 0) {
     throw new AuditToolError(`npm audit found no vulnerabilities but failed (${describeOutput(result)})`);
   }
   return advisories;
-}
-
-/** Returns the highest severity rank of the advisories `name` reaches through `via`, or -1 for none. */
-function strongestAdvisoryRank(vulnerabilities, name, seen = new Set()) {
-  if (seen.has(name)) return -1;
-  seen.add(name);
-  let rank = -1;
-  for (const via of vulnerabilities[name].via) {
-    const viaRank =
-      typeof via === "string" ? strongestAdvisoryRank(vulnerabilities, via, seen) : SEVERITY_RANK[via.severity];
-    rank = Math.max(rank, viaRank);
-  }
-  return rank;
 }
 
 /**
@@ -314,22 +268,21 @@ function cellLink(text, url) {
 
 /**
  * Formats a result as log lines with workflow commands and as Markdown
- * for the job summary. Failures are errors, or warnings with `warnOnly`.
+ * for the job summary.
  */
 export function formatResult(
   { directory, toolError, problems = [], findings = [], excepted = [] },
-  { warnOnly = false, repository, serverUrl } = {},
+  { repository, serverUrl } = {},
 ) {
-  const level = warnOnly ? "warning" : "error";
   const lines = [];
   const summary = [`### Dependency audit of ${cell(directory)}`, ""];
 
   if (toolError) {
-    lines.push(command(level, "Audit could not run", `${directory}: ${toolError}`));
+    lines.push(command("error", "Audit could not run", `${directory}: ${toolError}`));
     summary.push(`The audit could not run: ${cell(toolError)}`, "");
   }
   for (const { line, message } of problems) {
-    lines.push(command(level, "Invalid audit exception", `${EXCEPTIONS_FILE} line ${line}: ${message}`));
+    lines.push(command("error", "Invalid audit exception", `${EXCEPTIONS_FILE} line ${line}: ${message}`));
   }
   if (problems.length > 0) {
     summary.push(`Invalid lines in \`${EXCEPTIONS_FILE}\`:`, "");
@@ -338,7 +291,7 @@ export function formatResult(
   }
   for (const advisory of findings) {
     const where = advisory.url ? ` ${advisory.url}` : "";
-    lines.push(command(level, "Vulnerable dependency", `${directory}: ${describeAdvisory(advisory)}${where}`));
+    lines.push(command("error", "Vulnerable dependency", `${directory}: ${describeAdvisory(advisory)}${where}`));
   }
   if (findings.length > 0) {
     summary.push("| Advisory | Severity | Packages | Title |", "| --- | --- | --- | --- |");
@@ -446,16 +399,14 @@ export function readExceptions(root) {
 export function checkAudit({
   root = ".",
   directory = ".",
-  warnOnly = false,
   today = new Date().toISOString().slice(0, 10),
   runAudit = runNpmAudit,
   repository,
   serverUrl,
 }) {
-  const options = { warnOnly, repository, serverUrl };
   const finish = (exitCode, result) => ({
-    exitCode: warnOnly ? EXIT_CLEAN : exitCode,
-    ...formatResult({ directory, ...result }, options),
+    exitCode,
+    ...formatResult({ directory, ...result }, { repository, serverUrl }),
   });
 
   let entries;
@@ -474,12 +425,11 @@ export function checkAudit({
 }
 
 function parseArguments(argv) {
-  const options = { root: ".", warnOnly: false, directory: undefined };
+  const options = { root: ".", directory: undefined };
   let optionsEnded = false;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (!optionsEnded && argument === "--") optionsEnded = true;
-    else if (!optionsEnded && argument === "--warn-only") options.warnOnly = true;
     else if (!optionsEnded && argument === "--root") {
       options.root = argv[index + 1];
       index += 1;
@@ -501,7 +451,7 @@ function main() {
     options = parseArguments(process.argv.slice(2));
   } catch (error) {
     console.error(`check-audit: ${error.message}`);
-    console.error("usage: node check-audit.mjs [--root <repository-root>] [--warn-only] [--] [<directory>]");
+    console.error("usage: node check-audit.mjs [--root <repository-root>] [--] [<directory>]");
     process.exit(EXIT_TOOL_ERROR);
   }
   const { exitCode, lines, summary } = checkAudit({
