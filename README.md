@@ -417,13 +417,18 @@ change to the file. Add a `required_reviewers` rule for
 `oss-release-approvers` with the file pattern
 `.github/audit-exceptions.txt` to the repository's ruleset before the
 first exception merges. CODEOWNERS alone does not require that review.
-Never except an advisory that is a Known Exploited Vulnerability. Never
-except an advisory in a package that ships inside the published package,
-or in build tooling, which counts as shipped because it runs in the release
-pipeline. Critical and High findings need a written
-justification. Record the same reason on the matching Dependabot alert,
-so the alert list and the file agree. When an advisory has no Dependabot
-alert, link the record that tracks it from the line.
+Most exceptions cover development dependencies that neither ship inside
+the published package nor run in the release pipeline. An advisory in a
+package that ships inside the published package, an advisory in build
+tooling, which counts as shipped because it runs in the release pipeline,
+and any Known Exploited Vulnerability can be excepted only when fixing it
+is out of our control. That means the vulnerable code is vendored code we
+cannot change, or no fixed version exists upstream and the dependency
+cannot be dropped or replaced. Such an exception, like any Critical or High
+finding, needs a written justification. Its line links the upstream issue
+or advisory that tracks the fix. Record the same reason on the matching
+Dependabot alert, so the alert list and the file agree. When an advisory
+has no Dependabot alert, link the record that tracks it from the line.
 
 ## Policy files
 
