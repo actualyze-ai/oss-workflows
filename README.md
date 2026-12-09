@@ -378,9 +378,13 @@ advisory. An advisory published later against a dependency that no pull
 request changed shows up as a Dependabot alert. When a fixed version is
 available and fits the dependency tree, a Dependabot security update opens
 the pull request that applies it. Security updates are the expected fix.
-The exception file is for advisories they cannot resolve, such as one with
-no fixed version yet or one whose fix needs a major upgrade of the package
-that depends on it.
+The exception file is for advisories they cannot resolve, within the limits
+in [Audit exceptions](#audit-exceptions). In a development dependency that
+neither ships nor runs in the release pipeline, an advisory that is not a
+Known Exploited Vulnerability can be excepted, for example when it does not
+affect how the repository uses the package, when it has no fixed version
+yet or when its fix needs a major upgrade of the package that depends on
+it.
 
 The same audit runs locally from a package's repository root.
 
@@ -390,10 +394,11 @@ node <oss-workflows checkout>/tools/check-audit.mjs [--root <repository-root>] [
 
 ### Audit exceptions
 
-An advisory that has no fix yet, or that the policy allows to wait, can be
-excepted so it does not stop a release or the daily scan. A calling
-repository lists approved exceptions in `.github/audit-exceptions.txt`, one
-per line. Lines that start with `#` are comments.
+An approved exception keeps an advisory from stopping a release or the
+daily scan. The end of this section says which advisories may be excepted.
+A calling repository lists approved exceptions in
+`.github/audit-exceptions.txt`, one per line. Lines that start with `#` are
+comments.
 
 ```text
 # <GHSA-ID> <expires YYYY-MM-DD> <reason>
@@ -417,13 +422,22 @@ change to the file. Add a `required_reviewers` rule for
 `oss-release-approvers` with the file pattern
 `.github/audit-exceptions.txt` to the repository's ruleset before the
 first exception merges. CODEOWNERS alone does not require that review.
-Never except an advisory that is a Known Exploited Vulnerability. Never
-except an advisory in a package that ships inside the published package,
-or in build tooling, which counts as shipped because it runs in the release
-pipeline. Critical and High findings need a written
-justification. Record the same reason on the matching Dependabot alert,
-so the alert list and the file agree. When an advisory has no Dependabot
-alert, link the record that tracks it from the line.
+Most exceptions cover development dependencies that neither ship inside
+the published package nor run in the release pipeline. An advisory in a
+package that ships inside the published package, an advisory in build
+tooling, which counts as shipped because it runs in the release pipeline,
+and any Known Exploited Vulnerability can be excepted only when fixing it
+is out of our control. That means the vulnerable code is vendored code we
+cannot change, or no fixed release of the vulnerable package exists and we
+cannot remove it from the dependency tree by dropping or replacing a
+dependency. A fix that needs a major upgrade of one of our own dependencies
+is within our control. Such an exception, like any Critical or High
+finding, needs a written justification. Its line links the upstream issue
+or advisory that tracks the fix or, for vendored code, the record that
+explains why the code cannot be changed. Record the same reason on the
+matching Dependabot alert, so the alert list and the file agree. When an
+advisory has no Dependabot alert, link the record that tracks it from the
+line.
 
 ## Policy files
 
