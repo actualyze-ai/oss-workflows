@@ -1,0 +1,28 @@
+name: Scheduled vulnerability scan
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  # Scans the policy tools, which every npm release build installs and
+  # runs, and the fixture package. Both are private, so the provenance
+  # check has nothing to check. The directories run one at a time, so two
+  # failing scans do not race to open the vuln-scan issue.
+  vuln-scan:
+    name: vuln-scan (${{ matrix.working-directory }})
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        working-directory: [tools, fixtures/npm-package]
+    uses: $/.github/workflows/vuln-scan.yml
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    with:
+      working-directory: ${{ matrix.working-directory }}

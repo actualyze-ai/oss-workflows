@@ -9,17 +9,17 @@ moves its pin, which Dependabot proposes as a pull request.
 
 ## Workflows
 
-| Workflow                                                           | Runs                                                                                                   | Caller triggers                                             |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
-| [`node-ci.yml`](.github/workflows/node-ci.yml)                     | `npm ci`, the check script, `npm audit signatures`, actionlint, zizmor                                 | `pull_request`, `merge_group`, `push` to `main`             |
-| [`codeql.yml`](.github/workflows/codeql.yml)                       | CodeQL advanced setup with `build-mode: none`                                                          | `pull_request`, `merge_group`, `push`, weekly schedule      |
-| [`dependency-review.yml`](.github/workflows/dependency-review.yml) | Blocks new vulnerable, denied, or disallowed-license dependencies                                      | `pull_request`, `merge_group`                               |
-| [`vuln-scan.yml`](.github/workflows/vuln-scan.yml)                 | Full-tree `npm audit`, `npm audit signatures`, and a provenance check of every published version       | daily schedule, `workflow_dispatch`                         |
-| [`release-npm.yml`](.github/workflows/release-npm.yml)             | Builds and checks the package, then publishes to npm (staged by default) and drafts the GitHub Release | `push` of a `v*` tag                                        |
-| [`finalize-release.yml`](.github/workflows/finalize-release.yml)   | Checks the public npm version against the build record and publishes the draft Release                 | `workflow_dispatch`                                         |
-| [`compat-node.yml`](.github/workflows/compat-node.yml)             | Tests against the pinned, `latest`, and `next` host releases                                           | daily schedule, `workflow_dispatch`                         |
-| [`contract-tests.yml`](.github/workflows/contract-tests.yml)       | Runs the caller's contract tests against a live Actualyze endpoint                                     | schedule, `workflow_dispatch`                               |
-| [`scorecard.yml`](.github/workflows/scorecard.yml)                 | OpenSSF Scorecard, with results published and uploaded to code scanning                                | weekly schedule, `push` to `main`, `branch_protection_rule` |
+| Workflow                                                           | Runs                                                                                                                                                      | Caller triggers                                             |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| [`node-ci.yml`](.github/workflows/node-ci.yml)                     | `npm ci`, the check script, `npm audit signatures`, actionlint, zizmor                                                                                    | `pull_request`, `merge_group`, `push` to `main`             |
+| [`codeql.yml`](.github/workflows/codeql.yml)                       | CodeQL advanced setup with `build-mode: none`                                                                                                             | `pull_request`, `merge_group`, `push`, weekly schedule      |
+| [`dependency-review.yml`](.github/workflows/dependency-review.yml) | Blocks new vulnerable, denied, or disallowed-license dependencies                                                                                         | `pull_request`, `merge_group`                               |
+| [`vuln-scan.yml`](.github/workflows/vuln-scan.yml)                 | The [dependency audit](#dependency-audit), `npm audit signatures` and a provenance check of every published version, with an issue on a scheduled failure | daily schedule, `workflow_dispatch`                         |
+| [`release-npm.yml`](.github/workflows/release-npm.yml)             | Builds and checks the package, then publishes to npm (staged by default) and drafts the GitHub Release                                                    | `push` of a `v*` tag                                        |
+| [`finalize-release.yml`](.github/workflows/finalize-release.yml)   | Checks the public npm version against the build record and publishes the draft Release                                                                    | `workflow_dispatch`                                         |
+| [`compat-node.yml`](.github/workflows/compat-node.yml)             | Tests against the pinned, `latest`, and `next` host releases                                                                                              | daily schedule, `workflow_dispatch`                         |
+| [`contract-tests.yml`](.github/workflows/contract-tests.yml)       | Runs the caller's contract tests against a live Actualyze endpoint                                                                                        | schedule, `workflow_dispatch`                               |
+| [`scorecard.yml`](.github/workflows/scorecard.yml)                 | OpenSSF Scorecard, with results published and uploaded to code scanning                                                                                   | weekly schedule, `push` to `main`, `branch_protection_rule` |
 
 Every workflow sets `permissions: {}` at the top and grants permissions per
 job, checks out with `persist-credentials: false`, pins every action by
@@ -36,12 +36,18 @@ so each calling job must grant these:
 | `node-ci.yml`           | `actions: read`, `contents: read`, `security-events: write`                    |
 | `codeql.yml`            | `actions: read`, `contents: read`, `packages: read`, `security-events: write`  |
 | `dependency-review.yml` | `contents: read`                                                               |
-| `vuln-scan.yml`         | `contents: read`                                                               |
+| `vuln-scan.yml`         | `actions: read`, `contents: read`, `issues: write`                             |
 | `release-npm.yml`       | `contents: write`, `id-token: write`                                           |
 | `finalize-release.yml`  | `actions: read`, `contents: write`                                             |
 | `compat-node.yml`       | `actions: read`, `contents: read`, `issues: write`                             |
 | `contract-tests.yml`    | `contents: read`, `issues: write`                                              |
 | `scorecard.yml`         | `actions: read`, `contents: read`, `id-token: write`, `security-events: write` |
+
+A `vuln-scan.yml` caller that grants only `contents: read` fails to start,
+because the job that reports a failed scheduled scan needs `actions: read`
+and `issues: write`. The scan does not run on pull requests, so the
+failure shows on its first run after the pin moves, scheduled or
+dispatched, not on the pull request that moves it.
 
 Do not pass `secrets: inherit`. Only `contract-tests.yml` takes a secret,
 `ACTUALYZE_API_KEY`, and the caller passes it by name. The one exception
@@ -300,20 +306,22 @@ jobs:
 
 ### What a calling repository needs
 
-| Setting                           | Needed by            | Configuration                                                                                                                                                            |
-| --------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Environment `release`             | `release-npm.yml`    | Required reviewers from `oss-release-approvers`, self-review prevented, no admin bypass, deployments limited to `v*` tags                                                |
-| npm trusted publisher             | `release-npm.yml`    | The repository, workflow `release.yml`, environment `release`, allowed to stage publishes only, or also to run `npm publish` when the caller sets `publish-mode: direct` |
-| Environment `contract-tests`      | `contract-tests.yml` | Limited to the default branch; secret `ACTUALYZE_API_KEY`, which the caller passes, and variable `ACTUALYZE_BASE_URL`                                                    |
-| `.github/provenance-baseline.txt` | `vuln-scan.yml`      | Every published version that has no provenance, with the reason                                                                                                          |
+| Setting                                           | Needed by                          | Configuration                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Environment `release`                             | `release-npm.yml`                  | Required reviewers from `oss-release-approvers`, self-review prevented, no admin bypass, deployments limited to `v*` tags                                                                                                                                                                                   |
+| npm trusted publisher                             | `release-npm.yml`                  | The repository, workflow `release.yml`, environment `release`, allowed to stage publishes only, or also to run `npm publish` when the caller sets `publish-mode: direct`                                                                                                                                    |
+| Environment `contract-tests`                      | `contract-tests.yml`               | Limited to the default branch; secret `ACTUALYZE_API_KEY`, which the caller passes, and variable `ACTUALYZE_BASE_URL`                                                                                                                                                                                       |
+| `.github/provenance-baseline.txt`                 | `vuln-scan.yml`                    | Every published version that has no provenance, with the reason                                                                                                                                                                                                                                             |
+| Dependabot alerts and Dependabot security updates | `release-npm.yml`, `vuln-scan.yml` | Both enabled in the repository's security settings. Alerts report an advisory against a dependency between releases, and security updates propose a fix when one is available. Without them, the first sign of an advisory is a failed release or daily scan from the [dependency audit](#dependency-audit) |
+| `.github/audit-exceptions.txt`                    | `release-npm.yml`, `vuln-scan.yml` | Optional. Approved exceptions to the dependency audit, described in [Audit exceptions](#audit-exceptions)                                                                                                                                                                                                   |
 
 ## How a release runs
 
 1. A release approver pushes tag `vX.Y.Z`; it must equal the `version` in
    `package.json`.
 2. The **build** job, which has no `id-token` permission and no package
-   cache, installs with `npm ci --ignore-scripts` and runs
-   `npm audit --audit-level=moderate`, `npm audit signatures`, and the
+   cache, installs with `npm ci --ignore-scripts` and runs the
+   [dependency audit](#dependency-audit), `npm audit signatures`, and the
    license check of the production tree before any dependency or package
    script runs. It then runs the dependencies' install scripts with
    `npm rebuild`, runs `npm run check`, packs the tarball, and uploads it
@@ -347,6 +355,74 @@ npm is the only distribution channel. The GitHub Release carries release
 notes and no files, so there is no asset that could be replaced between
 the checks and publication; install the package from npm and verify it as
 described in [Verifying a release](#verifying-a-release).
+
+## Dependency audit
+
+[`tools/check-audit.mjs`](tools/check-audit.mjs) runs `npm audit` over
+the calling repository's full dependency tree. Development, optional and
+peer dependencies are included even when the repository's npm
+configuration omits them, for example with `omit=dev` in `.npmrc` or
+`NODE_ENV=production`. It reports every advisory of moderate or higher
+severity that the repository has no exception for. It also reports when
+npm cannot produce a complete report, for example when the registry is
+unreachable.
+
+| Where                        | A finding or an audit that cannot run                                       |
+| ---------------------------- | --------------------------------------------------------------------------- |
+| `release-npm.yml`, build job | Fails the build, so nothing is published                                    |
+| `vuln-scan.yml`, daily       | Fails the scan. A scheduled run then opens or updates the `vuln-scan` issue |
+
+Pull requests do not run the audit. `dependency-review.yml` blocks a pull
+request that adds a denied dependency or one with a moderate or worse
+advisory. An advisory published later against a dependency that no pull
+request changed shows up as a Dependabot alert. When a fixed version is
+available and fits the dependency tree, a Dependabot security update opens
+the pull request that applies it. Security updates are the expected fix.
+The exception file is for advisories they cannot resolve, such as one with
+no fixed version yet or one whose fix needs a major upgrade of the package
+that depends on it.
+
+The same audit runs locally from a package's repository root.
+
+```bash
+node <oss-workflows checkout>/tools/check-audit.mjs [--root <repository-root>] [--] [<directory>]
+```
+
+### Audit exceptions
+
+An advisory that has no fix yet, or that the policy allows to wait, can be
+excepted so it does not stop a release or the daily scan. A calling
+repository lists approved exceptions in `.github/audit-exceptions.txt`, one
+per line. Lines that start with `#` are comments.
+
+```text
+# <GHSA-ID> <expires YYYY-MM-DD> <reason>
+GHSA-3g3m-2fjr-6pw4 2027-02-15 Reassessed as low because glob's AbortSignal option is never used here (Dependabot alert #31)
+```
+
+- The GHSA ID is the one at the end of the advisory URL that `npm audit`
+  prints.
+- A line counts through its expiry date. An expired line fails the release
+  build and the daily scan. So does a malformed line, or one that expires
+  more than 90 days after the day of the run, which brings every exception
+  back for review within 90 days.
+- The audit prints each excepted advisory as a notice with a link to the
+  repository's Dependabot alerts for it.
+- The file and `.github` must not be symbolic links, because the review
+  rule below protects the path.
+
+The audit checks each line's format and expiry. Whether a finding may be
+excepted is the reviewer's decision, so a release approver reviews every
+change to the file. Add a `required_reviewers` rule for
+`oss-release-approvers` with the file pattern
+`.github/audit-exceptions.txt` to the repository's ruleset before the
+first exception merges. CODEOWNERS alone does not require that review.
+Never except a Known Exploited Vulnerability, a package that ships in the
+published package or build tooling, which counts as shipped because it
+runs in the release pipeline. Critical and High findings need a written
+justification. Record the same reason on the matching Dependabot alert,
+so the alert list and the file agree. When an advisory has no Dependabot
+alert, link the record that tracks it from the line.
 
 ## Policy files
 
@@ -389,13 +465,22 @@ against the fixture package in [`fixtures/npm-package`](fixtures/npm-package),
 so its workflow-lint job runs actionlint and zizmor over every workflow in
 this repository. It also calls `dependency-review.yml` on pull requests and
 runs the unit tests in [`tools/`](tools).
+[`scheduled-vuln-scan.yml`](.github/workflows/scheduled-vuln-scan.yml)
+calls `vuln-scan.yml` daily for `tools`, whose dependencies every npm
+release build installs and runs, and for the fixture package. A finding in
+either opens the `vuln-scan` issue.
+
+`license-checker-rseidelsohn` depends on npm's own libraries, which ask
+for versions of `glob`, `minimatch`, `tar` and `undici` with open
+advisories. The `overrides` in `tools/package.json` raise them to fixed
+versions, some across a major version.
 
 Run the same checks locally:
 
 ```bash
 actionlint
 zizmor .
-(cd tools && npm ci --ignore-scripts && npm test)
+(cd tools && npm ci --ignore-scripts && npm test && node check-audit.mjs --root .. tools)
 (cd fixtures/npm-package && npm ci && npm run check && npm audit signatures)
 ```
 

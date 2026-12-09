@@ -58,7 +58,9 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Audit the full dependency tree
-        run: npm audit --audit-level=moderate
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: node "$GITHUB_WORKSPACE/workflows/tools/check-audit.mjs" --root "$GITHUB_WORKSPACE/package" -- "$WORKING_DIRECTORY"
 
       - name: Verify registry signatures and attestations
         if: ${{ !cancelled() }}
@@ -75,3 +77,42 @@ jobs:
           fi
           name="$(node -p 'require("./package.json").name')"
           node "$GITHUB_WORKSPACE/workflows/tools/check-provenance.mjs" "$name" "$GITHUB_WORKSPACE/package/$BASELINE"
+
+  report:
+    name: report
+    needs: scan
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Check out the report tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: workflows
+          persist-credentials: false
+          sparse-checkout: tools
+
+      - name: Open or update the vuln-scan issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          failed="$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure")
+              | "- " + .name + ([.steps[]? | select(.conclusion == "failure") | .name]
+                | if length > 0 then ": " + join(", ") else "" end)')"
+          body="$(printf 'The scheduled vulnerability scan failed: %s\n\nFailed jobs:\n%s\n' "$RUN_URL" "${failed:-- (none listed; see the run)}")"
+          workflows/tools/report-failure.sh vuln-scan "Vulnerability scan failing" "$body"
