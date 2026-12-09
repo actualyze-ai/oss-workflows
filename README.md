@@ -306,14 +306,14 @@ jobs:
 
 ### What a calling repository needs
 
-| Setting                                           | Needed by                          | Configuration                                                                                                                                                                                                                             |
-| ------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Environment `release`                             | `release-npm.yml`                  | Required reviewers from `oss-release-approvers`, self-review prevented, no admin bypass, deployments limited to `v*` tags                                                                                                                 |
-| npm trusted publisher                             | `release-npm.yml`                  | The repository, workflow `release.yml`, environment `release`, allowed to stage publishes only, or also to run `npm publish` when the caller sets `publish-mode: direct`                                                                  |
-| Environment `contract-tests`                      | `contract-tests.yml`               | Limited to the default branch; secret `ACTUALYZE_API_KEY`, which the caller passes, and variable `ACTUALYZE_BASE_URL`                                                                                                                     |
-| `.github/provenance-baseline.txt`                 | `vuln-scan.yml`                    | Every published version that has no provenance, with the reason                                                                                                                                                                           |
-| Dependabot alerts and Dependabot security updates | `release-npm.yml`, `vuln-scan.yml` | Both enabled in the repository's security settings. They report and fix an advisory in a dependency between releases. Without them, the first sign of it is a failed release or daily scan from the [dependency audit](#dependency-audit) |
-| `.github/audit-exceptions.txt`                    | `release-npm.yml`, `vuln-scan.yml` | Optional. Approved exceptions to the dependency audit, described in [Audit exceptions](#audit-exceptions)                                                                                                                                 |
+| Setting                                           | Needed by                          | Configuration                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Environment `release`                             | `release-npm.yml`                  | Required reviewers from `oss-release-approvers`, self-review prevented, no admin bypass, deployments limited to `v*` tags                                                                                                                                                                                   |
+| npm trusted publisher                             | `release-npm.yml`                  | The repository, workflow `release.yml`, environment `release`, allowed to stage publishes only, or also to run `npm publish` when the caller sets `publish-mode: direct`                                                                                                                                    |
+| Environment `contract-tests`                      | `contract-tests.yml`               | Limited to the default branch; secret `ACTUALYZE_API_KEY`, which the caller passes, and variable `ACTUALYZE_BASE_URL`                                                                                                                                                                                       |
+| `.github/provenance-baseline.txt`                 | `vuln-scan.yml`                    | Every published version that has no provenance, with the reason                                                                                                                                                                                                                                             |
+| Dependabot alerts and Dependabot security updates | `release-npm.yml`, `vuln-scan.yml` | Both enabled in the repository's security settings. Alerts report an advisory against a dependency between releases, and security updates propose a fix when one is available. Without them, the first sign of an advisory is a failed release or daily scan from the [dependency audit](#dependency-audit) |
+| `.github/audit-exceptions.txt`                    | `release-npm.yml`, `vuln-scan.yml` | Optional. Approved exceptions to the dependency audit, described in [Audit exceptions](#audit-exceptions)                                                                                                                                                                                                   |
 
 ## How a release runs
 
@@ -359,8 +359,10 @@ described in [Verifying a release](#verifying-a-release).
 ## Dependency audit
 
 [`tools/check-audit.mjs`](tools/check-audit.mjs) runs `npm audit` over
-the calling repository's full dependency tree, development and optional
-dependencies included. It reports every advisory of moderate or higher
+the calling repository's full dependency tree. Development, optional and
+peer dependencies are included even when the repository's npm
+configuration omits them, for example with `omit=dev` in `.npmrc` or
+`NODE_ENV=production`. It reports every advisory of moderate or higher
 severity that the repository has no exception for. It also reports when
 npm cannot produce a complete report, for example when the registry is
 unreachable.
@@ -373,11 +375,12 @@ unreachable.
 Pull requests do not run the audit. `dependency-review.yml` blocks a pull
 request that adds a denied dependency or one with a moderate or worse
 advisory. An advisory published later against a dependency that no pull
-request changed shows up as a Dependabot alert. Dependabot security
-updates then open the pull request that fixes it. Security updates are the
-expected fix. The exception file is for advisories they cannot resolve,
-such as one with no fixed version yet or one whose fix needs a major
-upgrade of the package that depends on it.
+request changed shows up as a Dependabot alert. When a fixed version is
+available and fits the dependency tree, a Dependabot security update opens
+the pull request that applies it. Security updates are the expected fix.
+The exception file is for advisories they cannot resolve, such as one with
+no fixed version yet or one whose fix needs a major upgrade of the package
+that depends on it.
 
 The same audit runs locally from a package's repository root.
 

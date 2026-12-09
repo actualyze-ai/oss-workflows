@@ -75,13 +75,11 @@ function reportJson(advisories) {
   return withSummary(vulnerabilities);
 }
 
-// Wraps a package list in a version 2 report whose metadata summary counts
-// the packages by severity, as npm prints it.
+// Wraps a package list in a version 2 report with a metadata summary, as
+// npm prints it.
 function withSummary(vulnerabilities) {
   const summary = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 };
   for (const vulnerability of Object.values(vulnerabilities)) {
-    // A severity npm would never print still counts under the name it
-    // coerces to, without writing to the object's prototype.
     const severity = String(vulnerability.severity);
     if (severity !== "total" && Object.hasOwn(summary, severity)) summary[severity] += 1;
     summary.total += 1;
@@ -452,7 +450,7 @@ describe("severity values", () => {
 });
 
 describe("via references in the report", () => {
-  it("follows via references through several packages to an advisory", () => {
+  it("accepts a chain of via references to listed packages", () => {
     const report = withSummary({
       lodash: pkg("lodash", "high", [via(LODASH, "high")]),
       middle: pkg("middle", "high", ["lodash"]),
