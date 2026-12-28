@@ -92,8 +92,8 @@ matches the package name at any version and skips only the license check;
 vulnerability and denied-package checks still apply. List every package
 URL the dependency adds, including platform-specific packages published
 under their own names, and record the reason next to the caller.
-`release-npm.yml` checks only the shipped tree, so it needs no matching
-exemption.
+`release-npm.yml` checks only what [an install brings](#policy-files), so it
+needs no matching exemption.
 
 ## Calling a workflow
 
@@ -327,7 +327,9 @@ jobs:
    `npm rebuild`, runs `npm run check`, packs the tarball, and uploads it
    with its SHA-256 as the `npm-package` artifact.
 3. The **publish** job waits for approval in environment `release`. It
-   fails if a GitHub Release already exists for the tag. It downloads the
+   first [checks that environment](#approval-check) and stops unless its
+   settings require another person's approval. It also fails if a GitHub
+   Release already exists for the tag. It downloads the
    tarball and checks its SHA-256 against the build job's output. With the
    default `publish-mode: staged`, it runs
    `npm stage publish <tarball> --ignore-scripts --provenance` on Node 24
@@ -355,6 +357,33 @@ npm is the only distribution channel. The GitHub Release carries release
 notes and no files, so there is no asset that could be replaced between
 the checks and publication; install the package from npm and verify it as
 described in [Verifying a release](#verifying-a-release).
+
+### Approval check
+
+Only the settings of the `release` environment make the publish job wait.
+GitHub creates a missing environment without protection and drops a
+reviewer team that loses access to the repository. The job would then
+start without an approval. Before it does anything else, the job reads the
+environment and fails unless all of these hold:
+
+- it has at least one required reviewer
+- it prevents self-review
+- administrators cannot bypass its rules
+
+The job also fails when it cannot read the environment. A re-run of the
+job repeats the check. It does not check who the reviewers are or which
+tags may deploy.
+
+The caller grants no permission for this, because anyone can read the
+environments of a public repository. In a private repository the
+read needs `actions: read`, which this workflow does not request, so the
+release stops.
+
+To read the same settings before you push a tag:
+
+```bash
+gh api repos/<owner>/<repository>/environments/release --jq '.can_admins_bypass, .protection_rules'
+```
 
 ## Dependency audit
 
@@ -457,6 +486,15 @@ expression: an `OR` expression passes when any branch is allowed, and an
 in `allowed-licenses.txt` and `additional-licenses` must be a single SPDX
 identifier; the check names any other entry and fails before it reads a
 package.
+
+The check covers the package and everything that installing it brings,
+through `dependencies`, `optionalDependencies` and required peer
+dependencies. npm also installs a package's optional peer dependencies
+when the repository has them as development dependencies. Users of the
+package do not get those from it, so the check leaves out what only they
+bring and lists it in the log. A package that is also reachable another
+way stays checked. The check fails when a required package is missing or
+the `package.json` of a package it covers cannot be read.
 
 ## Verifying a release
 

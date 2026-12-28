@@ -1,6 +1,7 @@
 # SPDX license identifiers that dependencies may use, one per line.
 # dependency-review.yml passes this list to allow-licenses, and
-# release-npm.yml checks the full installed tree against it.
+# release-npm.yml checks the packages an install of the release brings
+# against it.
 # A license expression passes when any OR branch is in this list and
 # every AND term is.
 MIT
