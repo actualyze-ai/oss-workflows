@@ -490,16 +490,13 @@ either opens the `vuln-scan` issue.
 versions of four packages with published advisories. The `overrides` in
 `tools/package.json` move each one to a major version that has fixed
 releases, with the floor at the first release that fixes every advisory
-the project has published. `glob` is the exception: three low-severity
-advisories, such as
-[GHSA-c239-qjhw-c3qg](https://github.com/isaacs/node-glob/security/advisories/GHSA-c239-qjhw-c3qg),
-are fixed only in 15.x. The table links the advisory that sets each
+the project has published. The table links the advisory that sets each
 floor. Remove an override once the ranges that every package asks for
 exclude the affected versions.
 
 | Override               | Asked for                              | Why this range                                                                                                                                                                                                                   |
 | ---------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `glob` `^14.0.9`       | `^13` by `cacache` and two others      | No 13.x release fixes every advisory. 14.0.9 fixes [GHSA-c2rc-mfgr-7g6v](https://github.com/isaacs/node-glob/security/advisories/GHSA-c2rc-mfgr-7g6v), which affects every 14.x release before it                                |
+| `glob` `^15.0.20`      | `^13` by `cacache` and two others      | No 13.x or 14.x release fixes every advisory. 15.0.20 fixes [GHSA-c239-qjhw-c3qg](https://github.com/isaacs/node-glob/security/advisories/GHSA-c239-qjhw-c3qg), which affects 10.4.0 through 15.0.19                             |
 | `minimatch` `^11.0.31` | `^10` by `@npmcli/arborist` and others | No 10.x release fixes every advisory. 11.0.31 fixes [GHSA-j45f-28x4-x885](https://github.com/isaacs/minimatch/security/advisories/GHSA-j45f-28x4-x885), which affects 11.0.0 through 11.0.30                                     |
 | `tar` `^8.2.2`         | `^7` by `node-gyp` and `pacote`        | Every 7.x release is affected. 8.2.2 fixes [GHSA-h4px-73qx-fmc4](https://github.com/isaacs/node-tar/security/advisories/GHSA-h4px-73qx-fmc4), which affects 8.2.0 and 8.2.1. Every earlier 8.x release has other advisories      |
 | `undici` `^6.29.2`     | `^6.25.0` by `node-gyp` 12             | [6.29.2](https://github.com/nodejs/undici/releases/tag/v6.29.2) fixes four advisories in 6.29.1 and stays on the 6.x line that `node-gyp` 12 accepts. `node-gyp` asks for 8.x from 13.0.1, which `@npmcli/arborist` 10 brings in |
